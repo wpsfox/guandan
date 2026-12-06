@@ -1,0 +1,748 @@
+import Cocoa
+import WebKit
+import GameController
+import QuartzCore
+
+private let joyConActionsKey = "joycon"
+private let windowFrameKey = "guandan.window.frame"
+private let windowFullscreenKey = "guandan.window.fullscreen"
+
+final class ControllerHub {
+    struct Snapshot {
+        let index: Int
+        let name: String
+        let short: String
+    }
+
+    private var timer: Timer?
+    private var controllers: [GCController] = []
+    private var slots: [ObjectIdentifier: Int] = [:]
+    private var previousButtons: [ObjectIdentifier: Set<String>] = [:]
+    private var previousDirections: [ObjectIdentifier: Set<String>] = [:]
+    private var repeatAt: [ObjectIdentifier: [String: TimeInterval]] = [:]
+    private var lastLoggedButtons: Set<String> = []
+
+    var onControllersChanged: (([Snapshot]) -> Void)?
+    var onAction: ((Int, String) -> Void)?
+    var onDebug: ((String) -> Void)?
+
+    init() {
+        let center = NotificationCenter.default
+        center.addObserver(
+            self,
+            selector: #selector(controllerConnected(_:)),
+            name: .GCControllerDidConnect,
+            object: nil
+        )
+        center.addObserver(
+            self,
+            selector: #selector(controllerDisconnected(_:)),
+            name: .GCControllerDidDisconnect,
+            object: nil
+        )
+        for controller in GCController.controllers() {
+            attach(controller)
+        }
+        startPolling()
+        broadcast()
+    }
+
+    deinit {
+        timer?.invalidate()
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    @objc private func controllerConnected(_ note: Notification) {
+        guard let controller = note.object as? GCController else { return }
+        attach(controller)
+        broadcast()
+    }
+
+    @objc private func controllerDisconnected(_ note: Notification) {
+        guard let controller = note.object as? GCController else { return }
+        let key = ObjectIdentifier(controller)
+        controllers.removeAll { $0 === controller }
+        slots.removeValue(forKey: key)
+        previousButtons.removeValue(forKey: key)
+        previousDirections.removeValue(forKey: key)
+        repeatAt.removeValue(forKey: key)
+        broadcast()
+    }
+
+    private func attach(_ controller: GCController) {
+        guard !controllers.contains(where: { $0 === controller }) else { return }
+        controllers.append(controller)
+        assignSlot(for: controller)
+        // A 60Hz poll is more forgiving than per-element handlers across
+        // Joy-Con L/R, Pro Controller and third-party gamepads.
+        GCController.startWirelessControllerDiscovery {}
+    }
+
+    private func assignSlot(for controller: GCController) {
+        let key = ObjectIdentifier(controller)
+        if slots[key] != nil { return }
+        var candidate = 0
+        while slots.values.contains(candidate) { candidate += 1 }
+        slots[key] = candidate
+    }
+
+    func currentSnapshots() -> [Snapshot] {
+        controllers
+            .compactMap { controller -> Snapshot? in
+                let key = ObjectIdentifier(controller)
+                guard let slot = slots[key] else { return nil }
+                let name = controller.vendorName ?? controller.productCategory
+                return Snapshot(index: slot, name: name, short: shortName(for: name))
+            }
+            .sorted { $0.index < $1.index }
+    }
+
+    /// 「重新检测」：把系统当前认到的手柄再同步一遍，并让系统再找一次无线手柄。
+    func rescan() {
+        for controller in GCController.controllers() {
+            attach(controller)
+        }
+        GCController.startWirelessControllerDiscovery {}
+        broadcast()
+    }
+
+    private func shortName(for name: String) -> String {
+        let lower = name.lowercased()
+        if lower.contains("joy-con (l)") || lower.contains("joy-con l") { return "Joy-Con L" }
+        if lower.contains("joy-con (r)") || lower.contains("joy-con r") { return "Joy-Con R" }
+        if lower.contains("joy-con") { return "Joy-Con" }
+        if lower.contains("pro controller") { return "Pro 手柄" }
+        if lower.contains("dualsense") { return "DualSense" }
+        if lower.contains("dualshock") { return "DualShock" }
+        if lower.contains("xbox") { return "Xbox 手柄" }
+        return name
+    }
+
+    private func broadcast() {
+        let list = currentSnapshots()
+        DispatchQueue.main.async { [weak self] in
+            self?.onControllersChanged?(list)
+        }
+    }
+
+    private func startPolling() {
+        timer?.invalidate()
+        let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
+            self?.poll()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+    }
+
+    private func poll() {
+        let now = CACurrentMediaTime()
+        for controller in controllers {
+            let key = ObjectIdentifier(controller)
+            guard let slot = slots[key] else { continue }
+            let profile = controller.physicalInputProfile
+            let down = previousButtons[key] ?? []
+            var nextDown = Set<String>()
+
+            for (name, button) in profile.buttons {
+                let pressed = button.isPressed || button.value > 0.55
+                if pressed {
+                    nextDown.insert(name)
+                    if !down.contains(name), let action = action(forButton: name, profile: profile) {
+                        send(slot: slot, action: action)
+                    }
+                }
+                if pressed, !lastLoggedButtons.contains(name) {
+                    lastLoggedButtons.insert(name)
+                    onDebug?("button: \(name)")
+                }
+            }
+            previousButtons[key] = nextDown
+
+            let directions = previousDirections[key] ?? []
+            var nextDirections = Set<String>()
+            for (_, dpad) in profile.dpads {
+                let x = dpad.xAxis.value
+                let y = dpad.yAxis.value
+                let threshold: Float = 0.55
+                var dirs: [String] = []
+                if dpad.up.isPressed || y > threshold { dirs.append("up") }
+                if dpad.down.isPressed || y < -threshold { dirs.append("down") }
+                if dpad.left.isPressed || x < -threshold { dirs.append("left") }
+                if dpad.right.isPressed || x > threshold { dirs.append("right") }
+                for dir in dirs {
+                    nextDirections.insert(dir)
+                    let stampKey = "\(dir)"
+                    let due = repeatAt[key]?[stampKey] ?? 0
+                    if !directions.contains(dir) {
+                        send(slot: slot, action: dir)
+                        var map = repeatAt[key] ?? [:]
+                        map[stampKey] = now + 0.36
+                        repeatAt[key] = map
+                    } else if now >= due {
+                        send(slot: slot, action: dir)
+                        var map = repeatAt[key] ?? [:]
+                        map[stampKey] = now + 0.13
+                        repeatAt[key] = map
+                    }
+                }
+            }
+            previousDirections[key] = nextDirections
+        }
+    }
+
+    private func send(slot: Int, action: String) {
+        DispatchQueue.main.async { [weak self] in
+            self?.onAction?(slot, action)
+        }
+    }
+
+    private func action(forButton name: String, profile: GCPhysicalInputProfile) -> String? {
+        switch name {
+        case GCInputButtonA:
+            return "confirm"
+        case GCInputButtonB:
+            return "back"
+        case GCInputButtonX:
+            return "play"
+        case GCInputButtonY:
+            return "hint"
+        case GCInputButtonMenu, GCInputButtonOptions, GCInputButtonHome:
+            return "menu"
+        case GCInputButtonShare:
+            return "back"
+        case GCInputLeftShoulder, GCInputRightShoulder:
+            // On a single Joy-Con the SL/SR rail buttons surface here.
+            return profile.buttons[GCInputButtonA] != nil ? "hint" : "confirm"
+        case GCInputLeftTrigger:
+            return profile.buttons[GCInputButtonA] != nil ? "back" : "play"
+        case GCInputRightTrigger:
+            return "hint"
+        default:
+            let lower = name.lowercased()
+            if lower.contains("menu") || lower.contains("start") { return "menu" }
+            if lower.contains("share") || lower.contains("select") { return "back" }
+            if lower.contains("shoulder") || lower.contains("sl") || lower.contains("sr") {
+                return profile.buttons[GCInputButtonA] != nil ? "hint" : "confirm"
+            }
+            if lower.contains("trigger") {
+                return profile.buttons[GCInputButtonA] != nil ? "back" : "play"
+            }
+            return nil
+        }
+    }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate {
+    private var window: NSWindow!
+    private var webView: WKWebView!
+    private let hub = ControllerHub()
+    private var pageReady = false
+    private var pendingControllerSync = false
+    private var pendingFrameSave: DispatchWorkItem?
+    private let defaults = UserDefaults.standard
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        buildMenu()
+        buildWindow()
+        window.makeKeyAndOrderFront(nil)
+        configureHub()
+        loadGame()
+        NSApp.activate(ignoringOtherApps: true)
+
+        if defaults.bool(forKey: windowFullscreenKey) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+                guard let self, !self.window.styleMask.contains(.fullScreen) else { return }
+                self.window.toggleFullScreen(nil)
+            }
+        }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        saveWindowState()
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        true
+    }
+
+    private func buildMenu() {
+        let mainMenu = NSMenu()
+
+        let appItem = NSMenuItem()
+        mainMenu.addItem(appItem)
+        let appMenu = NSMenu()
+        appItem.submenu = appMenu
+        appMenu.addItem(
+            withTitle: "关于 掼蛋",
+            action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
+            keyEquivalent: ""
+        )
+        appMenu.addItem(.separator())
+        appMenu.addItem(
+            withTitle: "隐藏 掼蛋",
+            action: #selector(NSApplication.hide(_:)),
+            keyEquivalent: "h"
+        )
+        let hideOthers = appMenu.addItem(
+            withTitle: "隐藏其他",
+            action: #selector(NSApplication.hideOtherApplications(_:)),
+            keyEquivalent: "h"
+        )
+        hideOthers.keyEquivalentModifierMask = [.command, .option]
+        appMenu.addItem(
+            withTitle: "显示全部",
+            action: #selector(NSApplication.unhideAllApplications(_:)),
+            keyEquivalent: ""
+        )
+        appMenu.addItem(.separator())
+        appMenu.addItem(
+            withTitle: "退出 掼蛋",
+            action: #selector(NSApplication.terminate(_:)),
+            keyEquivalent: "q"
+        )
+
+        let gameItem = NSMenuItem()
+        mainMenu.addItem(gameItem)
+        let gameMenu = NSMenu(title: "游戏")
+        gameItem.submenu = gameMenu
+        let fullscreen = gameMenu.addItem(
+            withTitle: "进入全屏",
+            action: #selector(toggleFullScreen(_:)),
+            keyEquivalent: "f"
+        )
+        fullscreen.keyEquivalentModifierMask = [.command, .control]
+        gameMenu.addItem(.separator())
+        gameMenu.addItem(
+            withTitle: "查看规则",
+            action: #selector(showRules(_:)),
+            keyEquivalent: "/"
+        )
+        gameMenu.addItem(
+            withTitle: "重新载入",
+            action: #selector(reloadGame(_:)),
+            keyEquivalent: "r"
+        )
+
+        let windowItem = NSMenuItem()
+        mainMenu.addItem(windowItem)
+        let windowMenu = NSMenu(title: "窗口")
+        windowItem.submenu = windowMenu
+        windowMenu.addItem(
+            withTitle: "最小化",
+            action: #selector(NSWindow.performMiniaturize(_:)),
+            keyEquivalent: "m"
+        )
+        windowMenu.addItem(
+            withTitle: "缩放",
+            action: #selector(NSWindow.performZoom(_:)),
+            keyEquivalent: ""
+        )
+        NSApp.windowsMenu = windowMenu
+        NSApp.mainMenu = mainMenu
+    }
+
+    private func savedWindowFrame() -> NSRect? {
+        guard
+            let data = defaults.dictionary(forKey: windowFrameKey),
+            let x = (data["x"] as? NSNumber)?.doubleValue,
+            let y = (data["y"] as? NSNumber)?.doubleValue,
+            let width = (data["width"] as? NSNumber)?.doubleValue,
+            let height = (data["height"] as? NSNumber)?.doubleValue,
+            width > 200,
+            height > 200
+        else { return nil }
+        return NSRect(x: x, y: y, width: width, height: height)
+    }
+
+    private func clampedWindowFrame(_ frame: NSRect, visible: NSRect) -> NSRect {
+        var next = frame
+        next.size.width = min(max(next.width, min(920, visible.width)), visible.width)
+        next.size.height = min(max(next.height, min(560, visible.height)), visible.height)
+        next.origin.x = min(max(next.minX, visible.minX), visible.maxX - next.width)
+        next.origin.y = min(max(next.minY, visible.minY), visible.maxY - next.height)
+        return next.integral
+    }
+
+    private func scheduleWindowStateSave() {
+        pendingFrameSave?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            self?.saveWindowState()
+        }
+        pendingFrameSave = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
+    }
+
+    private func saveWindowState() {
+        guard let window else { return }
+        let fullscreen = window.styleMask.contains(.fullScreen)
+        defaults.set(fullscreen, forKey: windowFullscreenKey)
+        guard !fullscreen else { return }
+        let frame = window.frame
+        defaults.set(
+            [
+                "x": Double(frame.origin.x),
+                "y": Double(frame.origin.y),
+                "width": Double(frame.size.width),
+                "height": Double(frame.size.height),
+            ],
+            forKey: windowFrameKey
+        )
+    }
+
+    func windowDidResize(_ notification: Notification) {
+        scheduleWindowStateSave()
+    }
+
+    func windowDidMove(_ notification: Notification) {
+        scheduleWindowStateSave()
+    }
+
+    func windowDidEnterFullScreen(_ notification: Notification) {
+        saveWindowState()
+    }
+
+    func windowDidExitFullScreen(_ notification: Notification) {
+        saveWindowState()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        saveWindowState()
+    }
+
+    private func buildWindow() {
+        // Keep the table comfortable on a TV, but never open larger than the
+        // user's current display (some MacBook scaling modes are quite small).
+        let visible = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let saved = savedWindowFrame()
+        let target: NSRect
+        if let saved {
+            target = clampedWindowFrame(saved, visible: visible)
+        } else {
+            let width = min(1440, max(920, visible.width - 32))
+            let height = min(900, max(560, visible.height - 56))
+            target = NSRect(
+                x: visible.midX - width / 2,
+                y: visible.midY - height / 2,
+                width: width,
+                height: height
+            ).integral
+        }
+        window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: target.width, height: target.height),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.title = "掼蛋 · Guandan"
+        window.titlebarAppearsTransparent = false
+        window.titleVisibility = .visible
+        window.backgroundColor = NSColor(calibratedRed: 0.012, green: 0.098, blue: 0.071, alpha: 1)
+        window.minSize = NSSize(width: min(920, target.width), height: min(560, target.height))
+        window.collectionBehavior = [.fullScreenPrimary]
+        window.appearance = NSAppearance(named: .darkAqua)
+        if saved == nil {
+            window.center()
+        } else {
+            window.setFrame(target, display: false)
+        }
+
+        let configuration = WKWebViewConfiguration()
+        configuration.preferences.setValue(true, forKey: "developerExtrasEnabled")
+        configuration.mediaTypesRequiringUserActionForPlayback = []
+        configuration.websiteDataStore = .default()
+        let contentController = WKUserContentController()
+        contentController.add(self, name: "guandan")
+        configuration.userContentController = contentController
+
+        let contentBounds = window.contentView?.bounds
+            ?? NSRect(origin: .zero, size: NSSize(width: target.width, height: target.height))
+        webView = WKWebView(frame: contentBounds, configuration: configuration)
+        webView.autoresizingMask = [.width, .height]
+        webView.navigationDelegate = self
+        webView.uiDelegate = self
+        // 牌桌由网页自己画不透明背景。这里保持不透明并使用同一底色，
+        // 重绘时就不会透出容器层、看起来像整屏闪一下。
+        webView.setValue(true, forKey: "drawsBackground")
+        webView.underPageBackgroundColor = window.backgroundColor
+        webView.allowsMagnification = false
+        webView.allowsBackForwardNavigationGestures = false
+
+        // Leave room for the traffic lights while keeping the felt edge-to-edge.
+        let container = NSView(frame: contentBounds)
+        container.autoresizingMask = [.width, .height]
+        container.wantsLayer = true
+        container.layer?.backgroundColor = window.backgroundColor.cgColor
+        container.addSubview(webView)
+        window.contentView = container
+        window.delegate = self
+    }
+
+    private func loadGame() {
+        guard
+            let resourceURL = Bundle.main.resourceURL,
+            let indexURL = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "web")
+        else {
+            let alert = NSAlert()
+            alert.messageText = "游戏资源缺失"
+            alert.informativeText = "没有找到内置的 web/index.html，请重新安装掼蛋。"
+            alert.runModal()
+            NSApp.terminate(nil)
+            return
+        }
+        pageReady = false
+        webView.loadFileURL(indexURL, allowingReadAccessTo: resourceURL)
+    }
+
+    private func configureHub() {
+        hub.onControllersChanged = { [weak self] list in
+            guard let self else { return }
+            let payload: [[String: Any]] = list.map { snapshot in
+                [
+                    "index": snapshot.index,
+                    "name": snapshot.name,
+                    "short": snapshot.short,
+                    "id": "\(snapshot.name)-\(snapshot.index)",
+                ]
+            }
+            self.sendBridge(["type": "controllers", "controllers": payload])
+        }
+        hub.onAction = { [weak self] index, action in
+            self?.sendBridge(["type": "action", "index": index, "action": action])
+        }
+        hub.onDebug = { message in
+            #if DEBUG
+            NSLog("[Guandan] %@", message)
+            #endif
+        }
+    }
+
+    private func sendBridge(_ payload: [String: Any]) {
+        guard pageReady else {
+            pendingControllerSync = true
+            return
+        }
+        guard
+            let data = try? JSONSerialization.data(withJSONObject: payload),
+            let json = String(data: data, encoding: .utf8)
+        else { return }
+        let script = "window.GDControllerBridge && window.GDControllerBridge.receive(\(json));"
+        webView.evaluateJavaScript(script, completionHandler: nil)
+    }
+
+    private func sendControllersNow() {
+        let list = hub.currentSnapshots()
+        let payload: [[String: Any]] = list.map { snapshot in
+            [
+                "index": snapshot.index,
+                "name": snapshot.name,
+                "short": snapshot.short,
+                "id": "\(snapshot.name)-\(snapshot.index)",
+            ]
+        }
+        sendBridge(["type": "controllers", "controllers": payload])
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        pageReady = true
+        sendControllersNow()
+        pendingControllerSync = false
+
+        guard ProcessInfo.processInfo.environment["GUANDAN_DIAGNOSTICS"] == "1" else { return }
+        let probe = """
+        JSON.stringify({
+          href: location.href,
+          title: document.title,
+          ready: document.readyState,
+          active: document.querySelector('.screen.is-active')?.id || null,
+          activeOpacity: document.querySelector('.screen.is-active')
+            ? getComputedStyle(document.querySelector('.screen.is-active')).opacity : null,
+          text: (document.body.innerText || '').replace(/\\s+/g, ' ').slice(0, 100),
+          cards: document.querySelectorAll('.playing-card').length
+        })
+        """
+        webView.evaluateJavaScript(probe) { result, error in
+            NSLog("[Guandan] page probe: %@ %@", result as? String ?? "nil", error?.localizedDescription ?? "")
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+            self?.saveDiagnosticSnapshot("/tmp/guandan-webview.png")
+        }
+        if let flow = ProcessInfo.processInfo.environment["GUANDAN_DIAGNOSTICS_FLOW"] {
+            runDiagnosticFlow(flow)
+        }
+    }
+
+    private func saveDiagnosticSnapshot(_ path: String) {
+        let probe = """
+        JSON.stringify({
+          active: document.querySelector('.screen.is-active')?.id || null,
+          phase: window.__gd?.phase || null,
+          cards: document.querySelectorAll('#big-hand .playing-card').length,
+          openhands: !document.querySelector('#openhands-overlay')?.hidden,
+          menu: !document.querySelector('#menu-overlay')?.hidden,
+          rules: !document.querySelector('#rules-overlay')?.hidden,
+          tribute: !document.querySelector('#tribute-overlay')?.hidden
+        })
+        """
+        webView.evaluateJavaScript(probe) { result, error in
+            NSLog("[Guandan] state before %@: %@ %@", path, result as? String ?? "nil", error?.localizedDescription ?? "")
+        }
+        let config = WKSnapshotConfiguration()
+        webView.takeSnapshot(with: config) { image, error in
+            guard
+                let image,
+                let tiff = image.tiffRepresentation,
+                let bitmap = NSBitmapImageRep(data: tiff),
+                let png = bitmap.representation(using: .png, properties: [:])
+            else {
+                NSLog("[Guandan] snapshot failed: %@", error?.localizedDescription ?? "no image")
+                return
+            }
+            try? png.write(to: URL(fileURLWithPath: path))
+            NSLog("[Guandan] snapshot saved: %@", path)
+        }
+    }
+
+    private func runDiagnosticFlow(_ flow: String) {
+        func clickScript(_ selector: String) -> String {
+            "document.querySelector(\"\(selector)\")?.click();"
+        }
+
+        let steps: [(TimeInterval, String)]
+        switch flow {
+        case "game":
+            steps = [
+                (0.45, clickScript("#start-known-btn")),
+                (2.30, "SNAP:/tmp/guandan-game.png"),
+                (2.55, clickScript("#game-rules-btn")),
+                (3.15, "SNAP:/tmp/guandan-rules.png"),
+                (3.35, clickScript("#rules-close-btn")),
+                (3.65, clickScript("#game-menu-btn")),
+                (4.15, "SNAP:/tmp/guandan-menu.png"),
+                (4.55, clickScript("#menu-resume-btn")),
+                (4.95, "SNAP:/tmp/guandan-game-return.png"),
+            ]
+        case "solo", "party4":
+            steps = [
+                (0.40, clickScript("#start-known-btn")),
+                (2.40, "SNAP:/tmp/guandan-solo.png"),
+                (2.65, clickScript("#game-rules-btn")),
+                (3.25, "SNAP:/tmp/guandan-solo-rules.png"),
+            ]
+        case "tribute":
+            steps = [
+                (0.45, clickScript("#start-known-btn")),
+                (2.05, "window.__gdDebug && window.__gdDebug.forceHumanTribute();"),
+                (2.65, "SNAP:/tmp/guandan-tribute.png"),
+                (2.90, "document.querySelector('#tribute-hand .playing-card:not(.is-ineligible)')?.click();"),
+                (3.25, "SNAP:/tmp/guandan-tribute-selected.png"),
+                (3.50, clickScript("#tribute-confirm-btn")),
+                (4.15, "SNAP:/tmp/guandan-tribute-done.png"),
+            ]
+        default:
+            return
+        }
+
+        for (delay, step) in steps {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self else { return }
+                if step.hasPrefix("SNAP:") {
+                    self.saveDiagnosticSnapshot(String(step.dropFirst(5)))
+                } else {
+                    self.webView.evaluateJavaScript(step) { _, error in
+                        if let error {
+                            NSLog("[Guandan] diag step failed: %@", error.localizedDescription)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        didFail navigation: WKNavigation!,
+        withError error: Error
+    ) {
+        NSLog("[Guandan] navigation failed: %@", error.localizedDescription)
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        didFailProvisionalNavigation navigation: WKNavigation!,
+        withError error: Error
+    ) {
+        NSLog("[Guandan] provisional navigation failed: %@", error.localizedDescription)
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        runJavaScriptAlertPanelWithMessage message: String,
+        initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping () -> Void
+    ) {
+        let alert = NSAlert()
+        alert.messageText = "掼蛋"
+        alert.informativeText = message
+        alert.runModal()
+        completionHandler()
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationAction: WKNavigationAction,
+        decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+    ) {
+        if let url = navigationAction.request.url, url.isFileURL {
+            decisionHandler(.allow)
+        } else if navigationAction.navigationType == .other {
+            decisionHandler(.allow)
+        } else {
+            decisionHandler(.cancel)
+        }
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard let body = message.body as? [String: Any], let type = body["type"] as? String else { return }
+        if type == "haptic" {
+            let strong = body["strong"] as? Bool ?? false
+            NSHapticFeedbackManager.defaultPerformer.perform(
+                strong ? .levelChange : .alignment,
+                performanceTime: .now
+            )
+        } else if type == "rescan" {
+            hub.rescan()
+        } else if type == "open-bluetooth" {
+            openBluetoothSettings()
+        }
+    }
+
+    private func openBluetoothSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.BluetoothSettings"),
+           NSWorkspace.shared.open(url) {
+            return
+        }
+        NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/System Settings.app"))
+    }
+
+    @objc private func toggleFullScreen(_ sender: Any?) {
+        window.toggleFullScreen(sender)
+    }
+
+    @objc private func showRules(_ sender: Any?) {
+        webView.evaluateJavaScript(
+            "document.querySelector('#screen-game.is-active #game-rules-btn, #screen-home.is-active #home-rules-btn')?.click()",
+            completionHandler: nil
+        )
+    }
+
+    @objc private func reloadGame(_ sender: Any?) {
+        pageReady = false
+        webView.reload()
+    }
+}
+
+let app = NSApplication.shared
+let delegate = AppDelegate()
+app.delegate = delegate
+app.setActivationPolicy(.regular)
+app.run()

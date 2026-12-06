@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="felt" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0f5c45"/>
+      <stop offset="0.52" stop-color="#07372a"/>
+      <stop offset="1" stop-color="#021a13"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.42" r="0.58">
+      <stop offset="0" stop-color="#3ba47d" stop-opacity="0.38"/>
+      <stop offset="0.55" stop-color="#146c50" stop-opacity="0.12"/>
+      <stop offset="1" stop-color="#021a13" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="0.85" y2="1">
+      <stop offset="0" stop-color="#fff4cf"/>
+      <stop offset="0.32" stop-color="#efd79b"/>
+      <stop offset="0.62" stop-color="#d1a55a"/>
+      <stop offset="1" stop-color="#a9782f"/>
+    </linearGradient>
+    <linearGradient id="goldDim" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#e8cf94" stop-opacity="0.72"/>
+      <stop offset="1" stop-color="#a77938" stop-opacity="0.3"/>
+    </linearGradient>
+    <radialGradient id="seal" cx="0.4" cy="0.32" r="0.8">
+      <stop offset="0" stop-color="#1a7659" stop-opacity="0.8"/>
+      <stop offset="1" stop-color="#031f17" stop-opacity="0.92"/>
+    </radialGradient>
+    <filter id="charShadow" x="-40%" y="-40%" width="180%" height="180%">
+      <feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#00120c" flood-opacity="0.55"/>
+      <feDropShadow dx="0" dy="0" stdDeviation="26" flood-color="#e4c27d" flood-opacity="0.18"/>
+    </filter>
+    <filter id="innerShadow" x="-10%" y="-10%" width="120%" height="120%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="20"/>
+      <feOffset dx="0" dy="12"/>
+      <feComposite operator="out" in2="SourceAlpha"/>
+      <feFlood flood-color="#00110b" flood-opacity="0.7"/>
+      <feComposite operator="in" in2="SourceGraphic"/>
+      <feComposite operator="over" in2="SourceGraphic"/>
+    </filter>
+    <pattern id="grain" width="64" height="64" patternUnits="userSpaceOnUse">
+      <circle cx="8" cy="14" r="1" fill="#fff" opacity="0.045"/>
+      <circle cx="41" cy="7" r="0.8" fill="#fff" opacity="0.04"/>
+      <circle cx="22" cy="42" r="0.7" fill="#fff" opacity="0.035"/>
+      <circle cx="52" cy="50" r="1.1" fill="#fff" opacity="0.032"/>
+      <circle cx="6" cy="56" r="0.6" fill="#fff" opacity="0.03"/>
+    </pattern>
+  </defs>
+
+  <rect width="1024" height="1024" rx="228" fill="url(#felt)"/>
+  <rect width="1024" height="1024" rx="228" fill="url(#glow)"/>
+  <rect width="1024" height="1024" rx="228" fill="url(#grain)"/>
+
+  <rect x="47" y="47" width="930" height="930" rx="190" fill="none" stroke="url(#goldDim)" stroke-width="4"/>
+  <rect x="70" y="70" width="884" height="884" rx="168" fill="none" stroke="#e8cf94" stroke-opacity="0.1" stroke-width="1.5"/>
+
+  <g transform="translate(512 484)">
+    <rect x="-300" y="-300" width="600" height="600" rx="94" transform="rotate(45)" fill="url(#seal)" stroke="url(#gold)" stroke-opacity="0.62" stroke-width="4"/>
+    <rect x="-264" y="-264" width="528" height="528" rx="74" transform="rotate(45)" fill="none" stroke="#e8cf94" stroke-opacity="0.2" stroke-width="2"/>
+    <path d="M -337 0 L 0 -337 L 337 0 L 0 337 Z" fill="none" stroke="url(#goldDim)" stroke-opacity="0.32" stroke-width="1.5" transform="scale(1.08)"/>
+    <g filter="url(#charShadow)">
+      <text x="0" y="6" text-anchor="middle" dominant-baseline="central"
+        font-family="'Songti SC','STSong','Noto Serif SC','Source Han Serif SC',serif"
+        font-size="430" font-weight="700" fill="url(#gold)" letter-spacing="6">掼</text>
+    </g>
+    <path d="M -144 266 L 144 266" stroke="url(#goldDim)" stroke-width="2" stroke-opacity="0.55"/>
+    <path d="M -22 266 L 0 288 L 22 266 L 0 244 Z" fill="url(#gold)" opacity="0.8" transform="translate(0 -2)"/>
+  </g>
+
+  <g fill="#e8cf94" opacity="0.58">
+    <text x="196" y="194" text-anchor="middle" font-family="Georgia,serif" font-size="54">♠</text>
+    <text x="828" y="194" text-anchor="middle" font-family="Georgia,serif" font-size="54">♥</text>
+    <text x="196" y="848" text-anchor="middle" font-family="Georgia,serif" font-size="54">♣</text>
+    <text x="828" y="848" text-anchor="middle" font-family="Georgia,serif" font-size="54">♦</text>
+  </g>
+
+  <text x="512" y="872" text-anchor="middle"
+    font-family="'Avenir Next Condensed','Helvetica Neue',sans-serif"
+    font-size="38" font-weight="600" letter-spacing="16" fill="#e8cf94" opacity="0.62">GUANDAN</text>
+</svg>

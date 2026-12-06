@@ -1,0 +1,526 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="color-scheme" content="dark" />
+  <title>掼蛋 · Guandan</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="app">
+    <!-- ============================ 首页 ============================ -->
+    <section id="screen-home" class="screen home-screen is-active" aria-label="掼蛋首页">
+      <div class="home-grain"></div>
+      <header class="home-top">
+        <div class="brand">
+          <span class="brand-seal" aria-hidden="true">掼</span>
+          <div class="brand-type">
+            <b>掼蛋</b>
+            <small>GUANDAN · 两副牌</small>
+          </div>
+        </div>
+        <div class="home-top-actions">
+          <button class="ghost-btn" id="home-rules-btn" type="button">
+            <span class="btn-icon">?</span> 规则
+          </button>
+          <button class="ghost-btn" id="home-settings-btn" type="button">
+            <span class="btn-icon">⚙</span> 设置
+          </button>
+          <button class="ghost-btn" id="home-sound-btn" type="button" aria-label="声音">
+            <span class="btn-icon" id="home-sound-icon">♪</span> 声音
+          </button>
+        </div>
+      </header>
+
+      <main class="home-main">
+        <div class="home-hero">
+          <p class="eyebrow"><span></span> 四人两队 · 默契与胆识</p>
+          <h1 class="hero-title">
+            <span class="title-cn">掼蛋</span>
+            <span class="title-en">GUANDAN</span>
+          </h1>
+          <p class="hero-sub">两副牌，四个座位，一场关于配合、记牌与最后一手的较量。</p>
+
+          <div class="resume-card" id="resume-card" hidden>
+            <div class="resume-mark" aria-hidden="true">▸</div>
+            <div class="resume-copy">
+              <span>上次牌局还在等你</span>
+              <b id="resume-title">继续上局</b>
+              <small id="resume-meta">自动存档</small>
+            </div>
+            <button class="resume-play" id="resume-btn" type="button">继续</button>
+            <button class="resume-discard" id="resume-discard-btn" type="button" aria-label="放弃上次存档">放弃</button>
+          </div>
+
+          <div class="start-choices">
+            <button class="choice-card choice-known" id="start-known-btn" type="button">
+              <span class="choice-kicker">直接入座</span>
+              <span class="choice-title">我已经会掼蛋</span>
+              <span class="choice-desc">标准规则 · 立即开局</span>
+              <span class="choice-arrow">→</span>
+            </button>
+            <button class="choice-card choice-new" id="start-tutorial-btn" type="button">
+              <span class="choice-kicker">3 分钟上手</span>
+              <span class="choice-title">我不会掼蛋</span>
+              <span class="choice-desc">交互式教学 · 边玩边提示</span>
+              <span class="choice-arrow">→</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="home-art" aria-hidden="true">
+          <div class="art-halo"></div>
+          <div class="art-fan">
+            <div class="art-card art-card-1"><span>♦</span><b>K</b></div>
+            <div class="art-card art-card-2"><span>♣</span><b>Q</b></div>
+            <div class="art-card art-card-3"><span>♥</span><b>J</b></div>
+            <div class="art-card art-card-4"><span>♠</span><b>A</b></div>
+            <div class="art-card art-card-5"><span class="gold">大</span><b>王</b></div>
+          </div>
+          <div class="art-plinth">
+            <span class="plinth-line"></span>
+            <p>对家为友 · 先出为胜</p>
+            <span class="plinth-line"></span>
+          </div>
+        </div>
+      </main>
+
+      <footer class="home-dock">
+        <div class="dock-panel">
+          <div class="dock-block dock-players">
+            <div class="dock-label">游戏模式</div>
+            <div class="solo-row">
+              <button class="home-avatar" id="home-avatar-btn" type="button" title="更换我的头像" aria-label="更换我的头像"></button>
+              <div class="solo-mode-pill"><span class="solo-dot"></span>单人 vs 3 电脑</div>
+            </div>
+            <div class="dock-note" id="players-note">你坐南家 · 北家搭档 · 东家快攻 · 西家控场</div>
+          </div>
+          <div class="dock-sep"></div>
+          <div class="dock-block dock-difficulty">
+            <div class="dock-label">电脑难度</div>
+            <div class="segmented" id="difficulty-seg" role="group" aria-label="电脑难度">
+              <button data-difficulty="easy" type="button">休闲</button>
+              <button data-difficulty="standard" class="is-active" type="button">标准</button>
+              <button data-difficulty="challenge" type="button">挑战</button>
+            </div>
+            <div class="dock-note" id="difficulty-note">会配合、会控牌 · 推荐的牌桌强度</div>
+          </div>
+          <div class="dock-sep dock-sep-hide"></div>
+          <div class="dock-block dock-controllers">
+            <div class="dock-label">操作设备</div>
+            <div class="controller-chips" id="home-controller-chips">
+              <div class="controller-chip is-empty">鼠标 / 等待 Joy-Con</div>
+            </div>
+            <button class="mini-btn" id="home-pair-btn" type="button">连接手柄…</button>
+            <div class="dock-note" id="controller-note">第一次用手柄要先配对，点「连接手柄」看步骤</div>
+          </div>
+        </div>
+        <div class="home-footer-line">
+          <span>离线可玩</span><i></i><span>单只 Joy-Con 也能玩</span><i></i><span>投屏电视更清晰</span>
+        </div>
+      </footer>
+    </section>
+
+    <!-- ============================ 牌桌 ============================ -->
+    <section id="screen-game" class="screen game-screen" aria-label="掼蛋牌桌">
+      <header class="game-header">
+        <div class="game-brand">
+          <span class="brand-seal small">掼</span>
+          <b class="round-title" id="round-title">第 1 局</b>
+        </div>
+        <div class="level-board" aria-label="双方级别">
+          <div class="level-team team-0" id="level-team-0">
+            <span class="team-dot"></span>
+            <div class="team-copy"><small>我方</small><b>2</b></div>
+            <span class="level-tag" id="level-tag-0">打 2</span>
+          </div>
+          <div class="level-vs">VS</div>
+          <div class="level-team team-1" id="level-team-1">
+            <span class="team-dot"></span>
+            <div class="team-copy"><small>对方</small><b>2</b></div>
+            <span class="level-tag" id="level-tag-1">打 2</span>
+          </div>
+        </div>
+        <div class="game-header-actions">
+          <button class="round-btn" id="game-history-btn" type="button" title="牌局记录">记录</button>
+          <button class="round-btn" id="game-rules-btn" type="button" title="规则">规则</button>
+          <button class="round-btn" id="flush-btn" type="button" title="找出手里的一组同花顺，整组移到手牌最左边并选中；再按一次换下一组（F）">同花顺</button>
+          <button class="round-btn icon-only" id="sort-btn" type="button" title="切换理牌方式（S）" aria-label="切换理牌方式">
+            <svg class="sort-icon" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M5.5 13V3.2M5.5 3.2 3 5.7M5.5 3.2 8 5.7M10.5 3v9.8M10.5 12.8 8 10.3M10.5 12.8 13 10.3" />
+            </svg>
+          </button>
+          <button class="round-btn icon-only" id="game-menu-btn" type="button" aria-label="菜单">⋯</button>
+        </div>
+      </header>
+
+      <main class="table-stage" id="table-stage">
+        <div class="table-felt">
+          <div class="felt-stitch"></div>
+          <div class="felt-emblem" aria-hidden="true">
+            <span class="emblem-diamond"></span>
+            <span class="emblem-letter">掼</span>
+          </div>
+          <div class="felt-corner fc-tl"></div>
+          <div class="felt-corner fc-tr"></div>
+          <div class="felt-corner fc-bl"></div>
+          <div class="felt-corner fc-br"></div>
+        </div>
+
+        <!-- 四个座位：只放头像和剩余张数；头像顶上的图标表示轮到谁 / 桌上这手是谁出的 -->
+        <div class="seat seat-north" id="seat-north" data-seat="2"></div>
+        <div class="seat seat-west" id="seat-west" data-seat="3"></div>
+        <div class="seat seat-east" id="seat-east" data-seat="1"></div>
+        <div class="seat seat-south" id="seat-south" data-seat="0"></div>
+
+        <!-- 牌槽：被压过的牌缩小后退回到出牌者面前，本轮结束才清空 -->
+        <div class="play-slot play-slot-north" id="slot-north" data-seat="2"></div>
+        <div class="play-slot play-slot-west" id="slot-west" data-seat="3"></div>
+        <div class="play-slot play-slot-east" id="slot-east" data-seat="1"></div>
+        <div class="play-slot play-slot-south" id="slot-south" data-seat="0"></div>
+
+        <!-- 明牌小牌区 -->
+        <div class="peek-hand peek-north" id="peek-north"></div>
+        <div class="peek-hand peek-west" id="peek-west"></div>
+        <div class="peek-hand peek-east" id="peek-east"></div>
+
+        <!-- 中央：当前这一手 -->
+        <div class="trick-zone" id="trick-zone" aria-live="polite">
+          <div class="trick-cards" id="trick-cards"></div>
+        </div>
+
+        <!-- 操作按钮 + 主手牌 -->
+        <div class="own-area" id="own-area">
+          <div class="play-actions" id="play-actions">
+            <div class="action-buttons">
+              <button class="table-btn ghost" id="clear-btn" type="button"><small id="clear-key">L</small> 清空</button>
+              <button class="table-btn pass" id="pass-btn" type="button"><small id="pass-key">B</small> 不出</button>
+              <button class="table-btn ghost" id="hint-btn" type="button"><small id="hint-key">Y</small> 提示</button>
+              <button class="table-btn primary" id="play-btn" type="button"><small id="play-key">A</small><span id="play-label">出牌</span></button>
+            </div>
+          </div>
+          <div class="hand-scroll" id="hand-scroll">
+            <div class="big-hand" id="big-hand" role="group" aria-label="手牌"></div>
+          </div>
+        </div>
+      </main>
+    </section>
+  </div>
+
+  <!-- ============================ 通用浮层 ============================ -->
+  <div class="overlay-root" id="overlay-root">
+    <!-- 规则抽屉 -->
+    <div class="overlay rules-overlay" id="rules-overlay" hidden>
+      <aside class="rules-drawer" role="dialog" aria-modal="true" aria-label="掼蛋规则">
+        <header class="drawer-head">
+          <div>
+            <p class="eyebrow small">RULES OF PLAY</p>
+            <h2>掼蛋规则</h2>
+          </div>
+          <button class="close-btn" id="rules-close-btn" type="button" aria-label="关闭">✕</button>
+        </header>
+        <div class="rules-body" id="rules-body"></div>
+        <footer class="drawer-foot">
+          <span>标准规则 · 两副牌 · 对家搭档</span>
+          <button class="mini-gold-btn" id="rules-got-it" type="button">知道了</button>
+        </footer>
+      </aside>
+    </div>
+
+    <!-- 新手教学 -->
+    <div class="overlay tutorial-overlay" id="tutorial-overlay" hidden>
+      <div class="tutorial-shell" role="dialog" aria-modal="true" aria-label="新手教学">
+        <header class="tutorial-head">
+          <div class="tutorial-brand">
+            <span class="brand-seal small">掼</span>
+            <div><b>三分钟上手</b><small>掼蛋交互教学</small></div>
+          </div>
+          <div class="tutorial-progress-wrap">
+            <div class="tutorial-progress"><span id="tutorial-progress-fill"></span></div>
+            <span id="tutorial-progress-text">1 / 8</span>
+          </div>
+          <button class="close-btn" id="tutorial-close-btn" type="button" aria-label="关闭教学">✕</button>
+        </header>
+        <div class="tutorial-main">
+          <div class="tutorial-copy">
+            <p class="eyebrow small" id="tutorial-kicker">LESSON 01</p>
+            <h2 id="tutorial-title">四个人，两支队</h2>
+            <div class="tutorial-body" id="tutorial-body"></div>
+            <div class="tutorial-feedback" id="tutorial-feedback"></div>
+          </div>
+          <div class="tutorial-stage-wrap">
+            <div class="tutorial-stage" id="tutorial-stage">
+              <div class="tutorial-felt"></div>
+              <div class="tutorial-demo" id="tutorial-demo"></div>
+            </div>
+            <div class="tutorial-hint" id="tutorial-stage-hint"></div>
+          </div>
+        </div>
+        <footer class="tutorial-foot">
+          <button class="table-btn ghost" id="tutorial-back-btn" type="button">上一步</button>
+          <div class="tutorial-dots" id="tutorial-dots"></div>
+          <button class="table-btn primary" id="tutorial-next-btn" type="button">下一步</button>
+        </footer>
+      </div>
+    </div>
+
+    <!-- 还贡 -->
+    <div class="overlay tribute-overlay" id="tribute-overlay" hidden>
+      <div class="modal tribute-modal" role="dialog" aria-modal="true" aria-label="进贡还贡">
+        <p class="eyebrow small">TRIBUTE</p>
+        <h2 id="tribute-title">还贡</h2>
+        <p class="modal-sub" id="tribute-sub"></p>
+        <div class="tribute-log" id="tribute-log"></div>
+        <div class="tribute-hand" id="tribute-hand"></div>
+        <div class="tribute-actions">
+          <span id="tribute-selection-hint">请选择一张 10 以下的牌</span>
+          <button class="mini-gold-btn" id="tribute-confirm-btn" type="button" disabled>还这张</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 单局结算 -->
+    <div class="overlay settlement-overlay" id="settlement-overlay" hidden>
+      <div class="modal result-modal" role="dialog" aria-modal="true" aria-label="本局结算">
+        <div class="result-crest" id="result-crest">◇</div>
+        <p class="eyebrow small">ROUND RESULT</p>
+        <h2 id="result-title">本局结束</h2>
+        <p class="modal-sub" id="result-sub"></p>
+        <div class="result-ranks" id="result-ranks"></div>
+        <div class="result-left" id="result-left" hidden></div>
+        <div class="result-upgrade" id="result-upgrade"></div>
+        <button class="mini-gold-btn wide" id="result-continue-btn" type="button">继续下一局</button>
+      </div>
+    </div>
+
+    <!-- 整场胜利 -->
+    <div class="overlay match-overlay" id="match-overlay" hidden>
+      <div class="modal match-modal" role="dialog" aria-modal="true" aria-label="整场结束">
+        <div class="trophy" aria-hidden="true">♛</div>
+        <p class="eyebrow small" id="match-kicker">MATCH COMPLETE</p>
+        <h2 id="match-title">过 A！</h2>
+        <p class="modal-sub" id="match-sub"></p>
+        <div class="match-stats" id="match-stats"></div>
+        <div class="result-left" id="match-left" hidden></div>
+        <div class="match-actions">
+          <button class="table-btn ghost" id="match-home-btn" type="button">返回首页</button>
+          <button class="mini-gold-btn" id="match-again-btn" type="button">再来一场</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 菜单 -->
+    <div class="overlay menu-overlay" id="menu-overlay" hidden>
+      <div class="modal menu-modal" role="dialog" aria-modal="true" aria-label="菜单">
+        <p class="eyebrow small">PAUSE</p>
+        <h2>牌桌菜单</h2>
+        <div class="menu-list">
+          <button class="menu-row" id="menu-resume-btn" type="button"><span>继续牌局</span><small>ESC</small></button>
+          <button class="menu-row" id="menu-history-btn" type="button"><span>牌局记录</span><small>回看每一手</small></button>
+          <button class="menu-row" id="menu-settings-btn" type="button"><span>牌桌设置</span><small>速度 · 自动过牌</small></button>
+          <button class="menu-row" id="menu-rules-btn" type="button"><span>查看规则</span><small>R</small></button>
+          <button class="menu-row" id="menu-pair-btn" type="button"><span>连接手柄</span><small>Joy-Con / Pro / 蓝牙手柄</small></button>
+          <button class="menu-row" id="menu-help-btn" type="button"><span>操作说明</span><small>键盘 / Joy-Con</small></button>
+          <button class="menu-row" id="menu-sound-btn" type="button"><span>声音</span><small id="menu-sound-state">开</small></button>
+          <button class="menu-row danger" id="menu-restart-btn" type="button"><span>重新开局</span><small>新的一场</small></button>
+          <button class="menu-row danger" id="menu-home-btn" type="button"><span>保存并回首页</span><small>可随时继续</small></button>
+        </div>
+        <p class="menu-footnote">当前难度：<span id="menu-difficulty">标准</span> · 模式：<span id="menu-mode">单人</span></p>
+      </div>
+    </div>
+
+    <!-- 四家明牌 -->
+    <div class="overlay openhands-overlay" id="openhands-overlay" hidden>
+      <div class="openhands-shell" role="dialog" aria-modal="true" aria-label="四家明牌">
+        <header class="openhands-head">
+          <div>
+            <p class="eyebrow small">OPEN HANDS · PARTY MODE</p>
+            <h2>四家明牌</h2>
+          </div>
+          <button class="close-btn" id="openhands-close-btn" type="button" aria-label="关闭">✕</button>
+        </header>
+        <div class="openhands-grid" id="openhands-grid"></div>
+        <p class="openhands-note">派对模式 · 手牌全部公开 · 按 M 或点击空白处关闭</p>
+      </div>
+    </div>
+
+    <!-- 手柄说明 -->
+    <div class="overlay help-overlay" id="help-overlay" hidden>
+      <div class="modal help-modal" role="dialog" aria-modal="true" aria-label="手柄操作">
+        <p class="eyebrow small">CONTROLS</p>
+        <h2>键盘 / Joy-Con</h2>
+        <div class="help-grid" id="help-grid"></div>
+        <div class="help-actions">
+          <button class="table-btn ghost" id="help-pair-btn" type="button">连接手柄…</button>
+          <button class="mini-gold-btn wide" id="help-close-btn" type="button">知道了</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 逢人配说明 -->
+    <div class="overlay wild-overlay" id="wild-overlay" hidden>
+      <div class="modal wild-modal" role="dialog" aria-modal="true" aria-label="逢人配说明">
+        <button class="close-btn wild-close" id="wild-close-btn" type="button" aria-label="关闭">✕</button>
+        <p class="eyebrow small">WILD CARD · 逢人配</p>
+        <h2>三个 2 + 一个 Q，<br />为什么不是四个 Q？</h2>
+        <p class="modal-sub">因为 <strong>只有红桃级牌</strong> 才是逢人配，其他花色的 2 只是级牌，不能变牌。</p>
+        <div class="wild-steps">
+          <div class="wild-step"><b>01</b><span>打 2 时，逢人配只有 <em>♥2</em>；♠2、♣2、♦2 都不能变成别的牌。</span></div>
+          <div class="wild-step"><b>02</b><span>一张逢人配一次只能顶一张牌。三个 2 里最多只有两张 ♥2。</span></div>
+          <div class="wild-step"><b>03</b><span>两张 ♥2 都变 Q，加上原来的 Q，也只有三张 Q，凑不成四张同点炸弹。</span></div>
+        </div>
+        <div class="wild-examples" id="wild-examples"></div>
+        <div class="wild-good">
+          <b>想炸四个 Q，可以这样：</b>
+          <span>三张 Q + 一张 ♥2，或两张 Q + 两张 ♥2。每张逢人配只顶一张牌。</span>
+        </div>
+        <button class="mini-gold-btn wide" id="wild-confirm-btn" type="button">明白了</button>
+      </div>
+    </div>
+
+    <!-- 牌局记录 -->
+    <div class="overlay history-overlay" id="history-overlay" hidden>
+      <aside class="history-shell" role="dialog" aria-modal="true" aria-label="牌局记录">
+        <header class="history-head">
+          <div>
+            <p class="eyebrow small">TABLE LOG</p>
+            <h2>牌局记录</h2>
+            <p class="history-sub" id="history-sub">每一手都按座位标色</p>
+          </div>
+          <button class="close-btn" id="history-close-btn" type="button" aria-label="关闭">✕</button>
+        </header>
+        <div class="history-legend" aria-hidden="true">
+          <span class="legend-seat seat-0">南 · 你</span>
+          <span class="legend-seat seat-1">东 · 下家</span>
+          <span class="legend-seat seat-2">北 · 对家</span>
+          <span class="legend-seat seat-3">西 · 上家</span>
+        </div>
+        <div class="history-list" id="history-list"></div>
+        <footer class="history-foot">
+          <span>只显示最近 60 条</span>
+          <button class="mini-gold-btn" id="history-got-it" type="button">知道了</button>
+        </footer>
+      </aside>
+    </div>
+
+    <!-- 连接手柄 -->
+    <div class="overlay pair-overlay" id="pair-overlay" hidden>
+      <div class="modal pair-modal" role="dialog" aria-modal="true" aria-label="连接手柄">
+        <button class="close-btn pair-close" id="pair-close-x" type="button" aria-label="关闭">✕</button>
+        <p class="eyebrow small">GAME CONTROLLER</p>
+        <h2>连接手柄</h2>
+        <p class="modal-sub">支持 Joy-Con（单只就够）、Pro 手柄，以及 PS / Xbox 手柄。配对由 macOS 完成，只需要做一次。</p>
+        <ol class="pair-steps">
+          <li>
+            <b>让手柄进入配对状态</b>
+            <span>Joy-Con：按住内侧（装进主机时贴着主机的那一面）的小圆同步键约 3 秒，指示灯来回闪烁。Pro 手柄：按住顶部充电口旁边的同步键。</span>
+          </li>
+          <li>
+            <b>在系统里配对</b>
+            <span>打开「系统设置 → 蓝牙」，在设备列表里找到 Joy-Con (L)、Joy-Con (R) 或 Pro Controller，点「连接」。</span>
+            <button class="table-btn ghost" id="pair-open-bt" type="button">打开系统蓝牙设置</button>
+          </li>
+          <li>
+            <b>回到游戏</b>
+            <span>连上以后，下面的状态会显示手柄名字。以后再玩，按手柄上任意一个键唤醒即可，不用重新配对。</span>
+          </li>
+        </ol>
+        <p class="pair-tip">如果系统询问是否允许「掼蛋」使用游戏控制器，请点「允许」。</p>
+        <div class="pair-status" id="pair-status" role="status"></div>
+        <div class="pair-actions">
+          <button class="link-btn" id="pair-help-btn" type="button">不知道怎么按键？查看操作说明</button>
+          <button class="table-btn ghost" id="pair-rescan-btn" type="button">重新检测</button>
+          <button class="mini-gold-btn" id="pair-close-btn" type="button">知道了</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 设置 -->
+    <div class="overlay settings-overlay" id="settings-overlay" hidden>
+      <div class="modal settings-modal" role="dialog" aria-modal="true" aria-label="牌桌设置">
+        <header class="settings-head">
+          <div>
+            <p class="eyebrow small">SETTINGS</p>
+            <h2>牌桌设置</h2>
+          </div>
+          <button class="close-btn" id="settings-close-btn" type="button" aria-label="关闭">✕</button>
+        </header>
+        <div class="settings-body" id="settings-body">
+          <div class="setting-row setting-row-avatar">
+            <div class="setting-copy"><b>我的头像</b><span>点一下更换；三个电脑玩家的头像每场随机</span></div>
+            <div class="avatar-picker" id="avatar-picker" role="radiogroup" aria-label="选择我的头像"></div>
+          </div>
+          <div class="setting-row">
+            <div class="setting-copy"><b>电脑难度</b><span>对手更会记牌、控牌</span></div>
+            <div class="segmented setting-seg" data-setting="difficulty">
+              <button data-value="easy" type="button">休闲</button>
+              <button data-value="standard" type="button">标准</button>
+              <button data-value="challenge" type="button">挑战</button>
+            </div>
+          </div>
+          <div class="setting-row">
+            <div class="setting-copy"><b>牌桌速度</b><span>电脑出牌与过牌的节奏</span></div>
+            <div class="segmented setting-seg" data-setting="speed">
+              <button data-value="slow" type="button">慢</button>
+              <button data-value="normal" type="button">标准</button>
+              <button data-value="fast" type="button">快</button>
+            </div>
+          </div>
+          <div class="setting-row">
+            <div class="setting-copy"><b>无牌可压自动不出</b><span>轮到你但一手都压不过时，自动过牌</span></div>
+            <button class="switch" id="setting-autopass" type="button" role="switch" aria-checked="true" data-setting-toggle="autoPass"><span></span></button>
+          </div>
+          <div class="setting-row">
+            <div class="setting-copy"><b>显示按键提示</b><span>按钮上显示键盘 / Joy-Con 按键</span></div>
+            <button class="switch" id="setting-inputhints" type="button" role="switch" aria-checked="true" data-setting-toggle="inputHints"><span></span></button>
+          </div>
+          <div class="setting-row">
+            <div class="setting-copy"><b>界面字号</b><span>电视和远处观看更清楚</span></div>
+            <div class="segmented setting-seg" data-setting="fontScale">
+              <button data-value="normal" type="button">标准</button>
+              <button data-value="large" type="button">大</button>
+            </div>
+          </div>
+          <div class="setting-row">
+            <div class="setting-copy"><b>理牌方式</b><span>手牌默认按点数或花色排列</span></div>
+            <div class="segmented setting-seg" data-setting="sortMode">
+              <button data-value="rank" type="button">按点数</button>
+              <button data-value="suit" type="button">按花色</button>
+            </div>
+          </div>
+        </div>
+        <footer class="settings-foot">
+          <span>设置会随牌局自动保存</span>
+          <div class="settings-actions">
+            <button class="table-btn ghost" id="settings-reset-btn" type="button">恢复默认</button>
+            <button class="mini-gold-btn" id="settings-got-it" type="button">完成</button>
+          </div>
+        </footer>
+      </div>
+    </div>
+
+    <!-- 通用确认 -->
+    <div class="overlay confirm-overlay" id="confirm-overlay" hidden>
+      <div class="modal confirm-modal" role="dialog" aria-modal="true" aria-label="确认操作">
+        <div class="confirm-icon" id="confirm-icon">!</div>
+        <p class="eyebrow small">PLEASE CONFIRM</p>
+        <h2 id="confirm-title">确认操作</h2>
+        <p class="modal-sub" id="confirm-message"></p>
+        <div class="confirm-actions">
+          <button class="table-btn ghost" id="confirm-cancel-btn" type="button">取消</button>
+          <button class="mini-gold-btn danger" id="confirm-ok-btn" type="button">确认</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <div class="deal-flare" id="deal-flare" aria-hidden="true"></div>
+
+  <script src="js/engine.js"></script>
+  <script src="js/ai.js"></script>
+  <script src="js/ui.js"></script>
+</body>
+</html>

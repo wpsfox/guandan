@@ -1,0 +1,9 @@
+大小王牌面图片来源
+------------------
+文件：joker-big.png（大王）、joker-small.png（小王）
+原图：Wikimedia Commons「File:Playingcards-en-jokers.jpg」
+      https://commons.wikimedia.org/wiki/File:Playingcards-en-jokers.jpg
+作者：Czółowiek Oddzielany Mechanicznie
+授权：CC0（公有领域贡献，可自由使用，无需署名）
+说明：原图是一副真实扑克牌里两张大小王的照片。这里把两张牌分别透视摆正、
+      校正白平衡后裁出牌面；左上角原来的 JOKER 字样去掉了，换成游戏里的「大王 / 小王」。
