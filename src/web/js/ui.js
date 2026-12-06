@@ -223,9 +223,7 @@
     if (!SPEED_LABELS[settings.speed]) settings.speed = "normal";
     if (!["normal", "large"].includes(settings.fontScale)) settings.fontScale = "normal";
     if (typeof settings.voice !== "boolean") settings.voice = true;
-    if (!(typeof settings.voiceVolume === "number" && settings.voiceVolume > 0 && settings.voiceVolume <= 1)) {
-      settings.voiceVolume = 0.9;
-    }
+    if (![0.5, 0.9, 1].includes(settings.voiceVolume)) settings.voiceVolume = 0.9;
     if (!["rank", "suit"].includes(settings.sortMode)) settings.sortMode = "rank";
     // 炸弹不再需要确认：旧版本存过的这一项直接丢掉。
     delete settings.bombConfirm;
@@ -280,6 +278,9 @@
     tutorialSolved: {},
     tributeSelection: null,
     tributeFocus: 0,
+    announcedHand: 0, // 这一局已经播报过的节点：头游、双下
+    announcedFirst: false,
+    announcedDouble: false,
     tributeSeen: null, // 这一局的进贡表演看到哪一步了：{ hand, paid, returned }
     tributeShow: null, // 正在进行的进贡表演
     showToken: 0,
@@ -512,6 +513,7 @@
   // 文件不存在就安静跳过，不报错、不打断牌局。
   const VOICE_DIR = "assets/voice/";
   const VOICE_TAKES = 3;
+  const VOICE_VOLUMES = [0.5, 0.9, 1];
   const VOICE_NAMES = [
     "pair",
     "triple",
@@ -553,7 +555,8 @@
       VOICE_NAMES.forEach((key) => this.clip(key));
     },
     play(key) {
-      if (!state.sound || !state.settings.voice) return false;
+      // 没有对应语音的（比如单张不报）直接跳过，不去找文件
+      if (!key || !state.sound || !state.settings.voice) return false;
       const clip = this.clip(key);
       if (clip.missing || !clip.list.length) return false;
       const audio = clip.list[clip.next % clip.list.length];
@@ -569,6 +572,47 @@
       return true;
     },
   };
+
+  /** 这一手牌该报什么；单张不报。 */
+  function voiceKeyForPlay(play) {
+    if (!play || play.type === "single") return "";
+    return VOICE_NAMES.includes(play.type) ? play.type : "";
+  }
+
+  function announceMove(result) {
+    if (!result || !result.ok) return;
+    if (result.play) {
+      Sound.play(result.play.bomb);
+      Voice.play(voiceKeyForPlay(result.play));
+    } else {
+      announcePass();
+    }
+  }
+
+  function announcePass() {
+    Sound.pass();
+    Voice.play("pass");
+  }
+
+  /** 有人打完牌、本局分出胜负时的播报。 */
+  function announceProgress() {
+    const game = state.game;
+    if (!game) return;
+    if (state.announcedHand !== game.handNumber) {
+      state.announcedHand = game.handNumber;
+      state.announcedFirst = false;
+      state.announcedDouble = false;
+    }
+    if (!state.announcedFirst && game.finishOrder.length === 1) {
+      state.announcedFirst = true;
+      Voice.play("first");
+    }
+    const result = game.roundResult;
+    if (!state.announcedDouble && result && result.doubleDown) {
+      state.announcedDouble = true;
+      Voice.play("doubledown");
+    }
+  }
 
   /* ============================ 扑克牌渲染 ============================ */
 
@@ -724,7 +768,7 @@
           ? state.difficulty
           : state.settings[key];
       $$("button[data-value]", group).forEach((btn) => {
-        btn.classList.toggle("is-active", btn.dataset.value === value);
+        btn.classList.toggle("is-active", btn.dataset.value === String(value));
       });
     });
     $$("#settings-overlay [data-setting-toggle]").forEach((btn) => {
@@ -1048,6 +1092,7 @@
     state.viewSeat = firstHuman;
     state.lastHumanSeat = firstHuman;
     rollAvatars();
+    Voice.preload();
     showScreen("game");
     renderGame();
     dealAnimation();
@@ -1930,7 +1975,7 @@
       syncActions();
       return;
     }
-    Sound.play(result.play.bomb);
+    announceMove(result);
     haptic(result.play.bomb);
     state.selected.clear();
     state.hintIds.clear();
@@ -1954,7 +1999,7 @@
       toast(result.error || "现在不能不出");
       return;
     }
-    Sound.pass();
+    announcePass();
     state.selected.clear();
     state.hintIds.clear();
     afterMove();
@@ -1968,6 +2013,7 @@
     if (state.flushIds.size) pinFlushGroup();
     syncTable({ animate: true });
     updateSoundButtons();
+    announceProgress();
     saveGame();
     if (state.game.phase === "roundEnd") {
       queueRoundResult();
@@ -2013,7 +2059,7 @@
       if (!result.ok) return;
       state.selected.clear();
       state.hintIds.clear();
-      Sound.pass();
+      announcePass();
       toast("没有能压过桌面的牌，已自动不出");
       afterMove();
     }, 980);
@@ -2079,47 +2125,32 @@
   function applyAIMove(seat, decision) {
     const game = state.game;
     if (!game || game.turn !== seat) return;
-    const player = game.players[seat];
+    let result;
     if (decision && decision.action === "play" && decision.cards && decision.cards.length) {
-      const result = game.play(seat, decision.cards);
+      result = game.play(seat, decision.cards);
       if (!result.ok) {
-        // 兜底：如果候选失效，就重新决策一次
+        // 兜底：如果候选失效，就重新决策一次，再不行就不出
         const retry = AI.chooseTurn(game, seat, state.difficulty);
-        if (retry.action === "play" && retry.cards && retry.cards.length) {
-          const retryResult = game.play(seat, retry.cards);
-          if (!retryResult.ok) {
-            toast("电脑出牌失败：" + (retryResult.error || "未知错误"));
-            return;
-          }
-          Sound.play(retryResult.play.bomb);
-        } else {
-          const passed = game.pass(seat);
-          if (!passed.ok) {
-            toast("电脑无法行动：" + (passed.error || "未知错误"));
-            return;
-          }
-          Sound.pass();
+        result =
+          retry.action === "play" && retry.cards && retry.cards.length
+            ? game.play(seat, retry.cards)
+            : { ok: false };
+        if (!result.ok) result = game.pass(seat);
+        if (!result.ok) {
+          toast("电脑无法行动：" + (result.error || "未知错误"));
+          return;
         }
-      } else {
-        Sound.play(result.play.bomb);
       }
     } else {
-      const result = game.pass(seat);
+      result = game.pass(seat);
       if (!result.ok) {
         // 有可能是领出者，强制出最小合法牌
         const candidates = AI.generateCandidates(player.hand, game.level, game.trick && game.trick.lastPlay);
-        if (candidates.length) {
-          const fallback = candidates[0];
-          const played = game.play(seat, fallback.ids);
-          if (!played.ok) return;
-          Sound.play(played.play.bomb);
-        } else {
-          return;
-        }
-      } else {
-        Sound.pass();
+        if (candidates.length) result = game.play(seat, candidates[0].ids);
+        if (!result || !result.ok) return;
       }
     }
+    announceMove(result);
     afterMove();
   }
 
@@ -3146,6 +3177,8 @@
       state.difficulty = value;
       state.settings.difficulty = value;
       if (state.game) state.game.options.difficulty = value;
+    } else if (key === "voiceVolume") {
+      state.settings.voiceVolume = VOICE_VOLUMES.includes(Number(value)) ? Number(value) : 0.9;
     } else {
       state.settings[key] = value;
     }
@@ -3158,12 +3191,15 @@
     syncSettingsUI();
     if (state.game) renderGame();
     Sound.select();
+    if (key === "voiceVolume") Voice.play("steel");
   }
 
   function toggleSetting(key) {
     if (!(key in state.settings)) return;
     state.settings[key] = !state.settings[key];
     if (key === "sound") state.sound = state.settings.sound;
+    // 打开语音时播一句，确认声音正常
+    if (key === "voice" && state.settings.voice) Voice.play("bomb");
     saveStoredSettings();
     syncSettingControls();
     updateSoundButtons();
@@ -5122,6 +5158,17 @@
       state.viewSeat = 0;
       this.refresh();
       return !!(game.tribute && game.tribute.pendingReturn);
+    },
+    say(key) {
+      return Voice.play(key);
+    },
+    voiceStatus() {
+      return Array.from(Voice.clips.entries()).map(([key, clip]) => ({
+        key,
+        takes: clip.list.length,
+        missing: clip.missing,
+        ready: clip.list.map((audio) => audio.readyState),
+      }));
     },
     // 强制进入进贡局面（自动化测试用）。finishOrder 是上一局的名次，例如 [0, 1, 2, 3]。
     forceTribute(finishOrder = [0, 1, 2, 3]) {
