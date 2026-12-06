@@ -36,6 +36,8 @@
     fontScale: "normal",
     sortMode: "rank",
     avatar: 0,
+    voice: true,
+    voiceVolume: 0.9,
   };
   const SPEED_LABELS = { slow: "慢", normal: "标准", fast: "快" };
 
@@ -220,6 +222,10 @@
     if (!DIFFICULTY_NAMES[settings.difficulty]) settings.difficulty = "standard";
     if (!SPEED_LABELS[settings.speed]) settings.speed = "normal";
     if (!["normal", "large"].includes(settings.fontScale)) settings.fontScale = "normal";
+    if (typeof settings.voice !== "boolean") settings.voice = true;
+    if (!(typeof settings.voiceVolume === "number" && settings.voiceVolume > 0 && settings.voiceVolume <= 1)) {
+      settings.voiceVolume = 0.9;
+    }
     if (!["rank", "suit"].includes(settings.sortMode)) settings.sortMode = "rank";
     // 炸弹不再需要确认：旧版本存过的这一项直接丢掉。
     delete settings.bombConfirm;
@@ -274,6 +280,9 @@
     tutorialSolved: {},
     tributeSelection: null,
     tributeFocus: 0,
+    tributeSeen: null, // 这一局的进贡表演看到哪一步了：{ hand, paid, returned }
+    tributeShow: null, // 正在进行的进贡表演
+    showToken: 0,
     dealToken: 0,
     lastHandNumber: 0,
     inputMode: "pointer",
@@ -497,6 +506,69 @@
   function haptic(strong) {
     postNative({ type: "haptic", strong: !!strong });
   }
+
+  /* ============================ 语音播报 ============================ */
+  // 语音文件放在 assets/voice/<名字>-<序号>.mp3。同一句有几段就轮换着播，听不出生硬的重复。
+  // 文件不存在就安静跳过，不报错、不打断牌局。
+  const VOICE_DIR = "assets/voice/";
+  const VOICE_TAKES = 3;
+  const VOICE_NAMES = [
+    "pair",
+    "triple",
+    "fullhouse",
+    "straight",
+    "pairseq",
+    "steel",
+    "bomb",
+    "straightflush",
+    "jokerbomb",
+    "pass",
+    "tribute",
+    "return",
+    "anti",
+    "first",
+    "doubledown",
+  ];
+  const Voice = {
+    clips: new Map(), // key → { list: [audio], next, missing }
+    clip(key) {
+      let clip = this.clips.get(key);
+      if (clip) return clip;
+      clip = { list: [], next: 0, missing: false };
+      this.clips.set(key, clip);
+      for (let i = 1; i <= VOICE_TAKES; i++) {
+        const audio = new Audio(`${VOICE_DIR}${key}-${i}.mp3`);
+        audio.preload = "auto";
+        // 这一段文件不存在：从列表里拿掉；一段都没有时这句整体不再尝试
+        audio.addEventListener("error", () => {
+          clip.list = clip.list.filter((item) => item !== audio);
+          if (!clip.list.length) clip.missing = true;
+        });
+        clip.list.push(audio);
+      }
+      return clip;
+    },
+    preload() {
+      if (!state.sound || !state.settings.voice) return;
+      VOICE_NAMES.forEach((key) => this.clip(key));
+    },
+    play(key) {
+      if (!state.sound || !state.settings.voice) return false;
+      const clip = this.clip(key);
+      if (clip.missing || !clip.list.length) return false;
+      const audio = clip.list[clip.next % clip.list.length];
+      clip.next++;
+      try {
+        audio.currentTime = 0;
+        audio.volume = state.settings.voiceVolume;
+        const playing = audio.play();
+        if (playing && typeof playing.catch === "function") playing.catch(() => {});
+      } catch (e) {
+        return false;
+      }
+      return true;
+    },
+  };
 
   /* ============================ 扑克牌渲染 ============================ */
 
@@ -811,6 +883,7 @@
           humanSeats: state.humanSeats.slice(),
           avatars: state.avatars.slice(),
           flushIds: Array.from(state.flushIds),
+          tributeSeen: state.tributeSeen ? { ...state.tributeSeen } : null,
         },
         summary: {
           handNumber: game.handNumber,
@@ -902,6 +975,8 @@
     state.lastHandNumber = game.handNumber;
     state.viewSeat = game.players[saved.ui?.viewSeat]?.isHuman ? saved.ui.viewSeat : state.humanSeats[0];
     state.flushIds = new Set(Array.isArray(saved.ui?.flushIds) ? saved.ui.flushIds : []);
+    const seenTribute = saved.ui?.tributeSeen;
+    state.tributeSeen = seenTribute && typeof seenTribute === "object" ? { ...seenTribute } : null;
     applySortToHumanHand();
     const savedAvatars = Array.isArray(saved.ui?.avatars) ? saved.ui.avatars : null;
     if (savedAvatars && savedAvatars.length === 4 && savedAvatars.every((index) => AVATARS[index])) {
@@ -1720,7 +1795,11 @@
     if (!game) return;
     const viewPlayer = game.players[state.viewSeat];
     const canInteract =
-      game.phase === "playing" && game.turn === state.viewSeat && !!viewPlayer && viewPlayer.isHuman;
+      game.phase === "playing" &&
+      game.turn === state.viewSeat &&
+      !!viewPlayer &&
+      viewPlayer.isHuman &&
+      !state.paused;
     const info = selectionInfo();
     const hasSelection = info.count > 0;
     const wrap = $("#play-actions");
@@ -2158,10 +2237,351 @@
       return;
     }
     renderGame();
-    if (game.phase === "playing") {
+    beginHand();
+  }
+
+  /* ============================ 进贡表演 ============================ */
+  // 发牌时，进贡和电脑的还贡在规则引擎里是瞬间完成的。这里把刚发生的事“演”一遍：
+  // 牌从进贡者飞到收贡者，还贡再飞回去，让玩家看清谁给了谁什么牌。
+  // 版面按实际位置算：字幕排在北家头像下面，牌停在字幕和手牌之间，空间不够时牌变小。
+
+  function tributeSeen() {
+    const game = state.game;
+    const seen = state.tributeSeen;
+    if (!game) return { hand: 0, paid: false, returned: false };
+    if (!seen || seen.hand !== game.handNumber) {
+      return { hand: game.handNumber, paid: false, returned: false };
+    }
+    return seen;
+  }
+
+  function markTributeSeen(patch) {
+    state.tributeSeen = Object.assign(tributeSeen(), patch);
+    saveGame();
+  }
+
+  /** 这一局还有没演过的进贡 / 还贡。 */
+  function tributePendingShow() {
+    const game = state.game;
+    if (!game || !game.tribute) return false;
+    const seen = tributeSeen();
+    if (!seen.paid) return true;
+    return game.phase !== "tribute" && !seen.returned;
+  }
+
+  /** 新一局发完牌之后：先演进贡（如果有），再开始出牌。 */
+  function beginHand() {
+    const game = state.game;
+    if (!game) return;
+    if (tributePendingShow()) playTributeShow();
+    else if (game.phase === "tribute") showTribute();
+    else {
       scheduleAutoPass();
       scheduleAI();
-    } else if (game.phase === "roundEnd") queueRoundResult();
+    }
+  }
+
+  function afterTributeShow() {
+    const game = state.game;
+    if (!game || state.screen !== "game") return;
+    state.paused = false;
+    syncActions();
+    if (game.phase === "tribute") {
+      showTribute();
+      return;
+    }
+    scheduleAutoPass();
+    scheduleAI();
+  }
+
+  function avatarRect(seat) {
+    const avatar = $(`#seat-${SEAT_BUBBLE[seat]} .avatar`);
+    return avatar ? avatar.getBoundingClientRect() : null;
+  }
+
+  function tributeShowPoint(seat, role) {
+    // 自己进贡的牌从手牌的位置飞出，看起来像“从手里被拿走”
+    if (role === "from" && state.humanSeats.includes(seat)) {
+      return { x: window.innerWidth / 2, y: window.innerHeight - 36 };
+    }
+    const rect = avatarRect(seat);
+    return rect ? { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 } : null;
+  }
+
+  function tributeCaption(step, game) {
+    const line = document.createElement("div");
+    if (step.kind === "anti") {
+      line.className = "ts-line is-anti";
+      line.innerHTML = `<b>抗贡</b><span>${escapeHTML(step.text)}</span>`;
+      return line;
+    }
+    // 进贡的牌是明牌；还贡的牌只有当事人看得到
+    const involvesMe = state.humanSeats.includes(step.from) || state.humanSeats.includes(step.to);
+    const faceUp = step.kind === "tribute" || involvesMe;
+    line.className = `ts-line${step.kind === "return" ? " is-return" : ""}`;
+    line.innerHTML =
+      `<b>${escapeHTML(displayPlayerName(step.from))}</b>` +
+      `<span>${step.kind === "tribute" ? "进贡" : "还贡"}</span>` +
+      (faceUp ? miniCardHTML(step.card, game.level) : '<div class="card-back ts-mini-back"></div>') +
+      `<span>给</span><b>${escapeHTML(displayPlayerName(step.to))}</b>`;
+    return line;
+  }
+
+  /** 定下字幕的位置和牌的大小、停留高度。调用前字幕要已经排进页面（可以先隐藏）。 */
+  function layoutTributeShow(session) {
+    const captions = $("#tribute-show-captions");
+    const skip = $("#tribute-show-skip");
+    const viewH = window.innerHeight;
+    const north = avatarRect(2);
+    if (captions) captions.style.top = `${Math.round((north ? north.bottom : viewH * 0.2) + 12)}px`;
+    const handTop = $("#big-hand")?.getBoundingClientRect().top || viewH - 150;
+    // “跳过”放在手牌上沿的上方、屏幕正中
+    if (skip) skip.style.bottom = `${Math.max(12, Math.round(viewH - handTop + 14))}px`;
+    const captionBottom = captions ? captions.getBoundingClientRect().bottom : viewH * 0.3;
+    const room = handTop - 16 - (captionBottom + 14);
+    let width = viewH <= 620 ? 92 : 112;
+    if (width * 1.42 > room) width = Math.max(70, Math.floor(room / 1.42));
+    const height = Math.round(width * 1.42);
+    const holdY = Math.max(
+      captionBottom + 14 + height / 2,
+      Math.min(viewH * 0.58, handTop - 16 - height / 2)
+    );
+    session.card = { width, height, holdY };
+  }
+
+  /** 一张牌：从进贡者飞到桌面中央停住，再飞向收牌的人。 */
+  function flyTributeCard(step, game, lane, laneCount, session) {
+    const stage = $("#tribute-show-stage");
+    if (!stage) return null;
+    const { width, height, holdY } = session.card;
+    const faceUp =
+      step.kind === "tribute" ||
+      state.humanSeats.includes(step.from) ||
+      state.humanSeats.includes(step.to);
+    const el = document.createElement("div");
+    if (faceUp) {
+      const info = cardFaceHTML(step.card, { level: game.level });
+      el.className = `${info.cls} ts-card`;
+      el.innerHTML = info.html;
+    } else {
+      el.className = "card-back ts-card is-back";
+    }
+    el.style.setProperty("--card-w", `${width}px`);
+    el.style.setProperty("--card-h", `${height}px`);
+    el.style.setProperty("--mini-w", `${width}px`);
+    el.style.setProperty("--mini-h", `${height}px`);
+    stage.appendChild(el);
+
+    const viewW = stage.clientWidth || window.innerWidth;
+    const viewH = stage.clientHeight || window.innerHeight;
+    const from = tributeShowPoint(step.from, "from") || { x: viewW / 2, y: viewH / 2 };
+    const to = tributeShowPoint(step.to, "to") || { x: viewW / 2, y: viewH * 0.3 };
+    // 双下时两张牌并排停在桌面中央，不互相遮挡
+    const shift = (lane - (laneCount - 1) / 2) * (width + 16);
+    const center = { x: viewW / 2 + shift, y: holdY };
+    const at = (point, scale, opacity) => ({
+      transform: `translate(${Math.round(point.x - width / 2)}px, ${Math.round(point.y - height / 2)}px) scale(${scale})`,
+      opacity,
+    });
+    const duration = step.kind === "return" ? 1500 : 1950;
+    // 前段飞入、中段停住看清、后段飞向收牌的人（三段各占三分之一）
+    const anim = el.animate(
+      [at(from, 0.34, 0.4), at(center, 1, 1), at(center, 1, 1), at(to, 0.34, 0)],
+      { duration, easing: "cubic-bezier(0.3, 0.7, 0.3, 1)", fill: "both" }
+    );
+    anim.onfinish = () => el.remove();
+    return anim;
+  }
+
+  function playTributeShow() {
+    const game = state.game;
+    const layer = $("#tribute-show");
+    const stage = $("#tribute-show-stage");
+    const captions = $("#tribute-show-captions");
+    cancelTributeShow();
+    if (!game || !game.tribute || !layer || !stage || !captions || !canAnimate()) {
+      // 不做动画时（或系统开了“减少动态效果”）直接当作看过，不耽误出牌
+      if (game && game.tribute) markTributeSeen({ paid: true, returned: true });
+      afterTributeShow();
+      return;
+    }
+    const tribute = game.tribute;
+    const seen = tributeSeen();
+    const steps = [];
+    if (!seen.paid) {
+      if (tribute.anti) {
+        const line = (tribute.logs || []).find((item) => item.kind === "anti-tribute");
+        steps.push({
+          kind: "anti",
+          text: line ? line.text.replace(/^抗贡[：:]\s*/, "") : "手握两张大王，本局免贡",
+        });
+      } else {
+        tribute.entries.forEach((entry) => {
+          if (entry.card) steps.push({ kind: "tribute", from: entry.from, to: entry.to, card: entry.card });
+        });
+      }
+    }
+    if (game.phase !== "tribute" && !seen.returned) {
+      (tribute.logs || []).forEach((line) => {
+        if (line.kind === "return" && line.card) {
+          steps.push({ kind: "return", from: line.from, to: line.to, card: line.card });
+        }
+      });
+    }
+    if (!steps.length) {
+      markTributeSeen({ paid: true, returned: true });
+      afterTributeShow();
+      return;
+    }
+    // 表演期间牌局暂停：不出牌，电脑也不动
+    clearTimeout(state.aiTimer);
+    state.aiTimer = null;
+    clearTimeout(state.autoPassTimer);
+    state.autoPassToken++;
+    state.paused = true;
+    syncActions();
+    const session = {
+      token: ++state.showToken,
+      timers: new Set(),
+      pending: new Set(),
+      animations: new Set(),
+      lines: [],
+      card: { width: 92, height: 131, holdY: window.innerHeight * 0.5 },
+      skipped: false,
+    };
+    state.tributeShow = session;
+    stage.innerHTML = "";
+    layer.hidden = false;
+    captions.innerHTML = `<div class="ts-kicker">第 ${game.handNumber} 局 · ${
+      steps[0].kind === "anti" ? "抗贡" : "进贡还贡"
+    }</div>`;
+    // 字幕先全部排好（暂时隐藏）：这样一开始就知道字幕一共占多高
+    steps.forEach((step) => {
+      const line = tributeCaption(step, game);
+      line.classList.add("is-pending");
+      captions.appendChild(line);
+      session.lines.push(line);
+    });
+    layoutTributeShow(session);
+    runTributeShow(steps, session, game);
+  }
+
+  async function runTributeShow(steps, session, game) {
+    const layer = $("#tribute-show");
+    const stage = $("#tribute-show-stage");
+    const captions = $("#tribute-show-captions");
+    const alive = () => state.tributeShow === session && state.game === game && state.screen === "game";
+    // 等发牌动画走完一点再开始
+    if (!(await showWait(420, session))) return;
+    let index = 0;
+    while (index < steps.length && alive() && !session.skipped) {
+      const kind = steps[index].kind;
+      let count = 1;
+      while (index + count < steps.length && steps[index + count].kind === kind) count++;
+      if (kind === "anti") Voice.play("anti");
+      else Voice.play(kind === "return" ? "return" : "tribute");
+      for (let lane = 0; lane < count && alive() && !session.skipped; lane++) {
+        const step = steps[index + lane];
+        const line = session.lines[index + lane];
+        if (line) {
+          line.classList.remove("is-pending");
+          line.classList.add("is-shown");
+        }
+        if (step.kind === "anti") break;
+        const anim = flyTributeCard(step, game, lane, count, session);
+        if (anim) session.animations.add(anim);
+        // 双下的第二张不用等第一张落地
+        if (lane < count - 1 && !(await showWait(420, session))) return;
+      }
+      index += count;
+      // 最后一张停够时间，再进下一段
+      const rest = kind === "anti" ? 1700 : 420 * (count - 1) + (kind === "return" ? 1650 : 2100);
+      if (!(await showWait(rest, session))) return;
+    }
+    if (!alive()) return;
+    // 字幕停留片刻让人看清，然后整体淡出
+    if (!(await showWait(650, session))) return;
+    if (!alive()) return;
+    layer.classList.add("is-leaving");
+    if (!(await showWait(260, session))) return;
+    if (alive()) finishTributeShow(session, game);
+  }
+
+  /** 等一段时间；被跳过时提前结束并返回 false。 */
+  function showWait(ms, session) {
+    return new Promise((resolve) => {
+      const done = (proceed) => {
+        session.pending.delete(done);
+        resolve(proceed);
+      };
+      const timer = setTimeout(() => {
+        session.timers.delete(timer);
+        done(true);
+      }, ms);
+      session.timers.add(timer);
+      session.pending.add(done);
+    });
+  }
+
+  function wakeTributeShow(session, proceed) {
+    session.timers.forEach(clearTimeout);
+    session.timers.clear();
+    Array.from(session.pending).forEach((done) => done(proceed));
+  }
+
+  function skipTributeShow() {
+    const session = state.tributeShow;
+    if (!session || session.skipped) return;
+    session.skipped = true;
+    wakeTributeShow(session, false);
+    finishTributeShow(session, state.game);
+  }
+
+  function finishTributeShow(session, game) {
+    const layer = $("#tribute-show");
+    const stage = $("#tribute-show-stage");
+    const captions = $("#tribute-show-captions");
+    if (layer) {
+      layer.hidden = true;
+      layer.classList.remove("is-leaving");
+    }
+    if (stage) stage.innerHTML = "";
+    if (captions) captions.innerHTML = "";
+    session.animations.forEach((anim) => {
+      try {
+        anim.cancel();
+      } catch (e) {}
+    });
+    session.animations.clear();
+    state.tributeShow = null;
+    if (game && state.game === game) markTributeSeen({ paid: true, returned: game.phase !== "tribute" });
+    afterTributeShow();
+  }
+
+  /** 离开牌局时把表演收干净。 */
+  function cancelTributeShow() {
+    const session = state.tributeShow;
+    state.showToken++;
+    if (session) {
+      session.skipped = true;
+      wakeTributeShow(session, false);
+      session.animations.forEach((anim) => {
+        try {
+          anim.cancel();
+        } catch (e) {}
+      });
+      session.animations.clear();
+    }
+    state.tributeShow = null;
+    const layer = $("#tribute-show");
+    if (layer) {
+      layer.hidden = true;
+      layer.classList.remove("is-leaving");
+    }
+    const stage = $("#tribute-show-stage");
+    if (stage) stage.innerHTML = "";
+    const captions = $("#tribute-show-captions");
+    if (captions) captions.innerHTML = "";
   }
 
   /* ============================ 结算 ============================ */
@@ -2239,15 +2659,14 @@
     state.viewSeat = game.turn != null && game.players[game.turn]?.isHuman ? game.turn : firstHuman;
     state.lastHumanSeat = state.viewSeat;
     state.focusIndex = 0;
+    // 新发的牌按当前的理牌方式摆好
+    applySortToHumanHand();
+    state.tributeSeen = null;
     renderGame();
     dealAnimation();
     Sound.deal();
     saveGame();
-    if (game.phase === "tribute") showTribute();
-    else {
-      scheduleAutoPass();
-      scheduleAI();
-    }
+    beginHand();
   }
 
   function showMatch() {
@@ -2961,6 +3380,7 @@
       "history-overlay",
       "wild-overlay",
       "confirm-overlay",
+      "tribute-show",
     ];
     const anyOpen = blocking.some((id) => {
       const el = document.getElementById(id);
@@ -2968,6 +3388,7 @@
     });
     if (anyOpen) return;
     state.paused = false;
+    syncActions();
     if (state.screen === "game" && state.game && state.game.phase === "playing") {
       scheduleAutoPass();
       scheduleAI();
@@ -2975,9 +3396,11 @@
   }
 
   function closeAllOverlays() {
+    cancelTributeShow();
     [
       "rules-overlay",
       "tribute-overlay",
+      "tribute-show",
       "settlement-overlay",
       "match-overlay",
       "menu-overlay",
@@ -4456,6 +4879,21 @@
       selectTributeCard(card.dataset.tributeId);
     });
     $("#tribute-confirm-btn")?.addEventListener("click", confirmTribute);
+    // 进贡表演：点一下或按任意键跳过
+    $("#tribute-show")?.addEventListener("pointerdown", (event) => {
+      event.preventDefault();
+      skipTributeShow();
+    });
+    document.addEventListener(
+      "keydown",
+      (event) => {
+        if (!state.tributeShow) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        skipTributeShow();
+      },
+      true
+    );
 
     $("#result-continue-btn")?.addEventListener("click", continueAfterResult);
     $("#match-again-btn")?.addEventListener("click", restartMatch);
@@ -4684,6 +5122,38 @@
       state.viewSeat = 0;
       this.refresh();
       return !!(game.tribute && game.tribute.pendingReturn);
+    },
+    // 强制进入进贡局面（自动化测试用）。finishOrder 是上一局的名次，例如 [0, 1, 2, 3]。
+    forceTribute(finishOrder = [0, 1, 2, 3]) {
+      if (!state.game) return false;
+      const game = state.game;
+      game.teamLevels = [2, 2];
+      game.teamLevelsBefore = [2, 2];
+      game.activeTeam = 0;
+      game.level = 2;
+      game.handNumber = Math.max(2, game.handNumber + 1);
+      game.finishOrder = [];
+      game.players.forEach((p) => {
+        p.finishPlace = null;
+        p.finishOrder = null;
+      });
+      game.pendingPreviousResult = {
+        finishOrder: finishOrder.slice(),
+        partnerPlace: finishOrder.indexOf((finishOrder[0] + 2) % 4) + 1,
+      };
+      state.tributeSeen = null;
+      state.paused = false;
+      game.dealAndBegin();
+      state.selected.clear();
+      state.hintIds.clear();
+      state.viewSeat = state.humanSeats[0];
+      applySortToHumanHand();
+      showScreen("game");
+      renderGame();
+      dealAnimation();
+      Sound.deal();
+      beginHand();
+      return !!(game.tribute && (game.tribute.anti || game.tribute.entries.length));
     },
   };
 

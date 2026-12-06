@@ -3026,3 +3026,123 @@ body.font-large .setting-copy span { font-size: 11px; }
   .match-stat b { font-size: 22px; }
   .match-modal .result-left { margin-bottom: 12px; }
 }
+
+/* ============================ 进贡表演 ============================ */
+/* 发牌后用一段动画交代：谁进贡了什么牌给谁、谁还了贡。点一下或按任意键可以跳过。 */
+
+.tribute-show {
+  position: fixed;
+  inset: 0;
+  z-index: 95;
+  background: radial-gradient(circle at 50% 52%, rgba(4, 30, 21, 0.5), rgba(1, 12, 8, 0.26));
+  animation: overlayIn 0.25s var(--ease-out) both;
+}
+
+.tribute-show.is-leaving { animation: tsFadeOut 0.26s ease-in both; pointer-events: none; }
+
+.ts-stage { position: absolute; inset: 0; pointer-events: none; }
+
+.tribute-show .ts-card {
+  position: absolute;
+  left: 0;
+  top: 0;
+  margin: 0;
+  transform-origin: 50% 50%;
+  transition: none;
+  cursor: default;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+
+.tribute-show .ts-card .pc-corner b { font-size: 34px; }
+.tribute-show .ts-card .pc-corner i { font-size: 21px; }
+.tribute-show .ts-card .pc-center { font-size: 46px; }
+.tribute-show .ts-card.joker .pc-corner.tl { left: 8px; top: 7px; }
+.tribute-show .ts-card.joker .pc-corner b { font-size: 25px; }
+.tribute-show .ts-card.joker .pc-corner i { font-size: 17px; }
+
+.ts-captions {
+  position: absolute;
+  left: 50%;
+  translate: -50% 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: min(720px, 94vw);
+  pointer-events: none;
+}
+
+.ts-kicker {
+  margin-bottom: 2px;
+  color: var(--gold-300);
+  font-family: var(--font-display);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.22em;
+  text-indent: 0.22em;
+  animation: tsLineIn 0.3s var(--ease-out) both;
+}
+
+.ts-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 16px 7px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(216, 181, 109, 0.4);
+  background: rgba(6, 34, 25, 0.9);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.32);
+  color: var(--ivory);
+  font-size: 16px;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+/* 字幕一开始全部排好但隐藏，轮到哪一句再亮出来 */
+.ts-line.is-pending { visibility: hidden; }
+.ts-line.is-shown { animation: tsLineIn 0.32s var(--ease-out) both; }
+
+.ts-line b { color: var(--gold-300); font-weight: 700; }
+.ts-line .mini-card { --mini-w: 30px; --mini-h: 42px; margin: 0 1px; }
+.ts-line .mini-card b { font-size: 15px; }
+.ts-line .mini-card i { font-size: 10px; }
+.ts-line .ts-mini-back { --mini-w: 30px; --mini-h: 42px; }
+.ts-line.is-return { border-color: rgba(115, 230, 185, 0.34); }
+.ts-line.is-anti { border-color: rgba(232, 205, 142, 0.6); color: var(--gold-300); font-size: 17px; }
+
+.ts-skip {
+  position: absolute;
+  left: 50%;
+  translate: -50% 0;
+  bottom: 150px; /* 实际位置由脚本按手牌上沿计算 */
+  padding: 7px 18px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: rgba(6, 34, 25, 0.8);
+  color: var(--muted-strong);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  cursor: pointer;
+}
+.ts-skip:hover { color: var(--ivory); border-color: var(--gold-400); }
+
+@keyframes tsLineIn {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes tsFadeOut {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+@media (max-height: 700px) {
+  .ts-captions { gap: 6px; }
+  .ts-kicker { font-size: 12px; }
+  .ts-line { padding: 4px 14px 4px 12px; font-size: 14px; gap: 7px; }
+  .ts-line .mini-card { --mini-w: 26px; --mini-h: 36px; }
+  .ts-line .mini-card b { font-size: 13px; }
+  .ts-line .mini-card i { font-size: 9px; }
+  .ts-line .ts-mini-back { --mini-w: 26px; --mini-h: 36px; }
+}
