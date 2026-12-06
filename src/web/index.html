@@ -496,8 +496,9 @@
             </div>
           </div>
           <div class="setting-row">
-            <div class="setting-copy"><b>理牌方式</b><span>手牌默认按点数或花色排列</span></div>
+            <div class="setting-copy"><b>理牌方式</b><span>智能：能凑成一组的牌放在一起；也可以按点数、花色排</span></div>
             <div class="segmented setting-seg" data-setting="sortMode">
+              <button data-value="smart" type="button">智能</button>
               <button data-value="rank" type="button">按点数</button>
               <button data-value="suit" type="button">按花色</button>
             </div>
@@ -540,6 +541,7 @@
 
   <script src="js/engine.js"></script>
   <script src="js/ai.js"></script>
+  <script src="js/hand.js"></script>
   <script src="js/ui.js"></script>
 </body>
 </html>

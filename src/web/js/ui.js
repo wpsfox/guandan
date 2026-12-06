@@ -6,7 +6,8 @@
 
   const E = window.GDEngine;
   const AI = window.GDAI;
-  if (!E || !AI) {
+  const HAND = window.GDHand;
+  if (!E || !AI || !HAND) {
     document.body.innerHTML =
       '<p style="color:#fff;padding:40px;font:16px sans-serif">游戏引擎加载失败。</p>';
     return;
@@ -34,12 +35,15 @@
     autoPass: true,
     inputHints: true,
     fontScale: "normal",
-    sortMode: "rank",
+    sortMode: "smart",
     avatar: 0,
     voice: true,
     voiceVolume: 0.9,
   };
   const SPEED_LABELS = { slow: "慢", normal: "标准", fast: "快" };
+  // 理牌方式：智能（按组合分组）、按点数、按花色。顶栏按钮和 S 键按这个顺序轮换。
+  const SORT_MODES = ["smart", "rank", "suit"];
+  const SORT_MODE_LABELS = { smart: "智能理牌", rank: "按点数", suit: "按花色" };
 
   /* ============================ 卡通头像 ============================ */
   // 原创的卡通动物头像。三个电脑玩家每场随机分配，自己的头像在设置里选。
@@ -224,7 +228,9 @@
     if (!["normal", "large"].includes(settings.fontScale)) settings.fontScale = "normal";
     if (typeof settings.voice !== "boolean") settings.voice = true;
     if (![0.5, 0.9, 1].includes(settings.voiceVolume)) settings.voiceVolume = 0.9;
-    if (!["rank", "suit"].includes(settings.sortMode)) settings.sortMode = "rank";
+    if (!SORT_MODES.includes(settings.sortMode)) settings.sortMode = "smart";
+    // 旧版本的默认是“按点数”。没有亲手选过的话，直接换成新的智能理牌。
+    if (settings.sortMode === "rank" && !settings.sortModeChosen) settings.sortMode = "smart";
     // 炸弹不再需要确认：旧版本存过的这一项直接丢掉。
     delete settings.bombConfirm;
     settings.avatar = avatarIndexOf(settings.avatar);
@@ -294,6 +300,8 @@
     cardEls: new Map(),
     trickView: { center: null, slots: {}, sweeps: [] },
     handLayoutDirty: false,
+    handGroupOf: null, // 智能理牌：每张牌属于第几组（牌 id → 组号），组与组之间留空白
+    handGapReserve: 0, // 理牌那一刻的组数：给组间空白预留位置，之后出牌间距不变
   };
 
   function escapeHTML(value) {
@@ -750,7 +758,7 @@
     const sortBtn = $("#sort-btn");
     if (sortBtn) {
       sortBtn.dataset.mode = state.settings.sortMode;
-      sortBtn.title = `切换理牌方式（S）· 当前${state.settings.sortMode === "suit" ? "按花色" : "按点数"}`;
+      sortBtn.title = `切换理牌方式（S）· 当前${SORT_MODE_LABELS[state.settings.sortMode]}`;
     }
   }
 
@@ -1047,11 +1055,31 @@
     toast("已恢复上次牌局");
   }
 
+  /** 按当前理牌方式摆一手牌。智能理牌会把能凑成一组的牌放在一起。 */
+  function sortedHand(cards, level, mode) {
+    if (mode === "smart" && HAND) return HAND.smartSort(cards, level).cards;
+    return E.sortHand(cards, level, mode === "suit" ? "suit" : "rank");
+  }
+
   function applySortToHumanHand() {
     if (!state.game) return;
+    const mode = state.settings.sortMode;
+    state.handGroupOf = null;
     for (const seat of state.humanSeats) {
       const player = state.game.players[seat];
-      if (player) player.hand = E.sortHand(player.hand, state.game.level, state.settings.sortMode);
+      if (!player) continue;
+      if (mode === "smart" && HAND) {
+        const sorted = HAND.smartSort(player.hand, state.game.level);
+        player.hand = sorted.cards;
+        if (seat === state.viewSeat) {
+          const groups = new Map();
+          sorted.groups.forEach((group, index) => group.ids.forEach((id) => groups.set(id, index)));
+          state.handGroupOf = groups;
+          state.handGapReserve = sorted.groups.length;
+        }
+      } else {
+        player.hand = E.sortHand(player.hand, state.game.level, mode);
+      }
     }
     // 「同花顺」标出来的那一组始终留在最左边
     pinFlushGroup();
@@ -1285,7 +1313,12 @@
     });
     // 只写有变化的属性，并且不碰 layoutHand() 排版用的行内样式（margin-left / --arc-y）。
     // 「同花顺」按钮标出来的那一组加一圈描边，清空选择后也还认得出来。
-    const cls = state.flushIds.has(card.id) ? `${info.cls} is-flush` : info.cls;
+    let cls = state.flushIds.has(card.id) ? `${info.cls} is-flush` : info.cls;
+    // 智能理牌：每组的第一张左边留白并投一道阴影，一眼看得出哪几张是一组
+    if (index > 0 && state.settings.sortMode === "smart" && state.handGroupOf) {
+      const groupOf = state.handGroupOf;
+      if (groupOf.get(card.id) !== groupOf.get(player.hand[index - 1].id)) cls += " is-group-start";
+    }
     if (el.className !== cls) el.className = cls;
     const zIndex = String(index + 1);
     if (el.style.getPropertyValue("--i") !== String(index)) el.style.setProperty("--i", String(index));
@@ -1762,8 +1795,23 @@
     const count = cards.length;
     const gapCount = count - 1;
 
+    // 智能理牌：换到下一组的第一张牌前面留一段空白，一眼看得出哪几张是一组
+    const groupOf = state.settings.sortMode === "smart" ? state.handGroupOf : null;
+    const groupGap = Math.round(cardWidth * 0.2);
+    const gapBefore = new Set();
+    if (groupOf) {
+      for (let i = 1; i < count; i++) {
+        if (groupOf.get(cards[i].dataset.id) !== groupOf.get(cards[i - 1].dataset.id)) {
+          gapBefore.add(cards[i].dataset.id);
+        }
+      }
+    }
+    // 空白按理牌那一刻的组数预留：之后出牌、组数变少，牌的间距也不会变
+    const reserved = groupOf ? Math.max(gapBefore.size, Math.max(1, state.handGapReserve) - 1) : 0;
+
     const placeCard = (card, index, step) => {
-      card.style.marginLeft = index === 0 ? "0px" : `${step - cardWidth}px`;
+      const extra = gapBefore.has(card.dataset.id) ? groupGap : 0;
+      card.style.marginLeft = index === 0 ? "0px" : `${step - cardWidth + extra}px`;
       const center = (count - 1) / 2;
       const distance = center === 0 ? 0 : Math.abs(index - center) / center;
       card.style.setProperty("--arc-y", `${Math.round(distance * distance * 5)}px`);
@@ -1781,7 +1829,7 @@
     // 间距固定：始终按开局满手 27 张时叠放。出牌后手牌变少也不摊开，
     // 只是从两边往中间收。
     const spread = Math.max(gapCount, FULL_HAND_SIZE - 1);
-    const fullHandStep = (available - cardWidth) / spread;
+    const fullHandStep = (available - cardWidth - reserved * groupGap) / spread;
     const step = Math.max(minStep, Math.min(maxStep, fullHandStep));
 
     host.style.setProperty("--stack-gap", "0px");
@@ -3007,7 +3055,7 @@
       .filter((player) => player.hand.length)
       .sort((a, b) => (a.finishPlace || 9) - (b.finishPlace || 9) || a.seat - b.seat)
       .map((player) => {
-        const cards = E.sortHand(player.hand, game.level, state.settings.sortMode);
+        const cards = sortedHand(player.hand, game.level, state.settings.sortMode);
         const place = player.finishPlace ? placeLabel(player.finishPlace) : "";
         return `
           <div class="left-row">
@@ -3179,6 +3227,10 @@
       if (state.game) state.game.options.difficulty = value;
     } else if (key === "voiceVolume") {
       state.settings.voiceVolume = VOICE_VOLUMES.includes(Number(value)) ? Number(value) : 0.9;
+    } else if (key === "sortMode") {
+      if (!SORT_MODES.includes(value)) return;
+      state.settings.sortMode = value;
+      state.settings.sortModeChosen = true;
     } else {
       state.settings[key] = value;
     }
@@ -3234,14 +3286,20 @@
       toast("开局后才能理牌");
       return;
     }
-    state.settings.sortMode = state.settings.sortMode === "suit" ? "rank" : "suit";
+    const current = SORT_MODES.indexOf(state.settings.sortMode);
+    state.settings.sortMode = SORT_MODES[(current + 1) % SORT_MODES.length];
+    state.settings.sortModeChosen = true;
     applySortToHumanHand();
     saveStoredSettings();
     saveGame();
     syncSettingsUI();
     syncOwnHand();
     Sound.select();
-    toast(state.settings.sortMode === "suit" ? "已按花色理牌" : "已按点数理牌");
+    toast(
+      state.settings.sortMode === "smart"
+        ? "已智能理牌：能凑成一组的牌放在一起"
+        : `已${SORT_MODE_LABELS[state.settings.sortMode]}理牌`
+    );
   }
 
   function openHistory() {

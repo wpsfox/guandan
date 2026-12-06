@@ -3146,3 +3146,6 @@ body.font-large .setting-copy span { font-size: 11px; }
   .ts-line .mini-card i { font-size: 9px; }
   .ts-line .ts-mini-back { --mini-w: 26px; --mini-h: 36px; }
 }
+
+/* 智能理牌：每组的第一张左边有一道柔和的阴影，组和组之间分得清 */
+.big-hand .playing-card.is-group-start { filter: drop-shadow(-8px 0 7px rgba(0, 0, 0, 0.55)); }
