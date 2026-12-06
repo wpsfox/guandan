@@ -1560,6 +1560,8 @@ input, textarea { font: inherit; }
   white-space: nowrap;
 }
 
+/* 提示按钮会变成“思考中”“提示 2/3”，宽度留够，旁边的按钮不跟着跳 */
+#hint-btn { min-width: 108px; }
 .table-btn small {
   display: inline-grid;
   place-items: center;
@@ -1623,6 +1625,7 @@ input, textarea { font: inherit; }
   .table-btn { height: 36px; min-width: 60px; padding: 0 10px; font-size: 10px; }
   .table-btn.primary { height: 40px; min-width: 84px; }
   .table-btn small { display: none; }
+  #hint-btn { min-width: 72px; }
 }
 
 @media (max-width: 900px) {
@@ -2095,6 +2098,7 @@ input, textarea { font: inherit; }
   .table-btn { height: 38px; min-width: 64px; padding: 0 10px; font-size: 11px; }
   .table-btn.primary { height: 42px; min-width: 88px; }
   .table-btn small { display: none; }
+  #hint-btn { min-width: 76px; }
   .table-felt { left: 2%; right: 2%; }
   .peek-north { width: 96%; top: 70px; }
   .peek-north .mini-card { --mini-w: 30px; --mini-h: 44px; margin-left: -18px; }
@@ -2351,6 +2355,7 @@ input, textarea { font: inherit; }
   .table-btn { height: 36px; min-width: 60px; padding: 0 10px; font-size: 10px; }
   .table-btn.primary { height: 40px; min-width: 84px; }
   .table-btn small { display: none; }
+  #hint-btn { min-width: 72px; }
 
   .openhands-shell { padding: 12px 20px 10px; }
   .openhands-head h2 { margin: 3px 0 0; font-size: 20px; }

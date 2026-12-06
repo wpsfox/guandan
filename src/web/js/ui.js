@@ -7,7 +7,8 @@
   const E = window.GDEngine;
   const AI = window.GDAI;
   const HAND = window.GDHand;
-  if (!E || !AI || !HAND) {
+  const HINT = window.GDHint;
+  if (!E || !AI || !HAND || !HINT) {
     document.body.innerHTML =
       '<p style="color:#fff;padding:40px;font:16px sans-serif">游戏引擎加载失败。</p>';
     return;
@@ -258,6 +259,12 @@
     beginner: false,
     selected: new Set(),
     hintIds: new Set(),
+    // 提示：同一回合里连按，在几个方案之间切换
+    hintKey: "",
+    hintIndex: 0,
+    hintCount: 0,
+    hintBusy: false,
+    hintCache: null, // { key, promise } 这一回合已经算好的提示
     flushIds: new Set(), // 「同花顺」按钮标出来、固定在手牌最左边的那一组
     focusIndex: 0,
     viewSeat: 0,
@@ -1903,7 +1910,10 @@
     const label = $("#play-label");
     // 轮到你时按钮才出现；位置始终留着，手牌不会上下跳。
     if (wrap) wrap.classList.toggle("is-visible", canInteract);
-    if (hintBtn) hintBtn.disabled = !canInteract;
+    if (hintBtn) {
+      hintBtn.disabled = !canInteract || state.hintBusy;
+      syncHintLabel(hintBtn);
+    }
     if (clearBtn) clearBtn.disabled = !canInteract || !hasSelection;
     if (playBtn) {
       playBtn.disabled = !canInteract || !hasSelection;
@@ -1970,26 +1980,94 @@
     syncActions();
   }
 
-  function requestHint() {
-    if (!canHumanAct()) return;
-    const suggestion = AI.suggestForHuman(state.game, state.viewSeat, state.difficulty);
-    if (!suggestion) {
-      toast("现在没有可用的提示");
+  // 提示按钮上的字：平时是“提示”，算的时候是“思考中”，有多个方案时是“提示 2/3”
+  function syncHintLabel(btn) {
+    const text = $("#hint-text", btn);
+    if (!text) return;
+    const game = state.game;
+    const key = game ? `${game.handNumber}:${game.actionSeq}` : "";
+    if (state.hintBusy) text.textContent = "思考中";
+    else if (key && state.hintKey === key && state.hintCount > 1) {
+      text.textContent = `提示 ${state.hintIndex + 1}/${state.hintCount}`;
+    } else text.textContent = "提示";
+  }
+
+  // 让出一步，界面好先画一下。不用 setTimeout：页面不在最前面时定时器会被系统放慢
+  function yieldToUI() {
+    return new Promise((resolve) => {
+      if (typeof MessageChannel === "undefined") {
+        setTimeout(resolve, 0);
+        return;
+      }
+      const channel = new MessageChannel();
+      channel.port1.onmessage = () => resolve();
+      channel.port2.postMessage(0);
+    });
+  }
+
+  // 残局模拟分几步算，每算一小段先让界面响应一下
+  async function computeAdvice(game, seat, key) {
+    if (!state.hintCache || state.hintCache.key !== key) {
+      const job = HINT.startAdvise(game, seat);
+      const promise = (async () => {
+        while (!job.done) {
+          // 每算十来毫秒就让界面一下。要是这一让等了很久（页面在后台），
+          // 再分步也没有意义，干脆一口气算完
+          const waited = performance.now();
+          await yieldToUI();
+          const budget = performance.now() - waited > 200 ? Infinity : 12;
+          const start = performance.now();
+          while (!job.done && performance.now() - start < budget) job.advance();
+        }
+        return job.result;
+      })().catch(() => null);
+      state.hintCache = { key, promise };
+    }
+    return state.hintCache.promise;
+  }
+
+  async function requestHint() {
+    if (!canHumanAct() || state.hintBusy) return;
+    const game = state.game;
+    const key = `${game.handNumber}:${game.actionSeq}`;
+    const sameTurn = state.hintKey === key;
+    state.hintBusy = true;
+    syncActions();
+    const advice = await computeAdvice(game, state.viewSeat, key);
+    state.hintBusy = false;
+    if (!advice) {
+      toast("提示暂时算不出来，请再按一次", true);
+      syncActions();
       return;
     }
-    const reason = suggestion.reason ? ` · ${suggestion.reason}` : "";
-    if (suggestion.action === "pass") {
+    // 算的这一会儿牌局变了（比如你先点了不出）：这次提示作废
+    if (!canHumanAct() || key !== `${state.game.handNumber}:${state.game.actionSeq}`) {
+      syncActions();
+      return;
+    }
+    const list = advice.options;
+    state.hintKey = key;
+    state.hintCount = list.length;
+    state.hintIndex = sameTurn ? (state.hintIndex + 1) % list.length : 0;
+    const option = list[state.hintIndex];
+    const tag = list.length > 1 ? `方案 ${state.hintIndex + 1}/${list.length}：` : "";
+    // 首选说“建议怎么走、为什么”；后面的方案文字里已经带了走法
+    const text =
+      state.hintIndex === 0
+        ? `${option.action === "pass" ? "建议不出" : `建议出${option.label || E.typeLabel(option.play)}`} · ${option.reason}`
+        : option.reason;
+    if (option.action === "pass") {
       state.hintIds.clear();
       state.selected.clear();
-      toast(`建议不出${reason}`);
+      toast(`${tag}${text}`, false, 4200);
     } else {
-      state.selected = new Set(suggestion.cards);
-      state.hintIds = new Set(suggestion.cards);
-      const firstIndex = state.game.players[state.viewSeat].hand.findIndex((card) =>
-        suggestion.cards.includes(card.id)
+      state.selected = new Set(option.cards);
+      state.hintIds = new Set(option.cards);
+      const firstIndex = game.players[state.viewSeat].hand.findIndex((card) =>
+        option.cards.includes(card.id)
       );
       state.focusIndex = Math.max(0, firstIndex);
-      toast(`建议出${E.typeLabel(suggestion.play)}${reason}`);
+      toast(`${tag}${text}`, false, 4200);
       Sound.select();
     }
     syncHandSelectionClasses();
@@ -3512,7 +3590,7 @@
     state.confirmAction = null;
   }
 
-  function toast(message, isError) {
+  function toast(message, isError, duration = 2500) {
     const el = $("#toast");
     if (!el) return;
     clearTimeout(state.toastTimer);
@@ -3521,7 +3599,7 @@
     el.classList.add("is-visible");
     state.toastTimer = setTimeout(() => {
       el.classList.remove("is-visible");
-    }, 2500);
+    }, duration);
   }
 
   /* ============================ 规则 ============================ */
@@ -5219,6 +5297,9 @@
     },
     say(key) {
       return Voice.play(key);
+    },
+    hint() {
+      return state.game ? HINT.advise(state.game, state.viewSeat) : null;
     },
     voiceStatus() {
       return Array.from(Voice.clips.entries()).map(([key, clip]) => ({
