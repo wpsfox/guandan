@@ -196,12 +196,15 @@
           if (net.onState) net.onState(result.json.view);
         }
       } catch (e) {
-        if (net.stopped) return;
-        setStatus(false);
-        net.failures++;
-        await sleep(Math.min(5000, 700 * net.failures));
+        if (!net.stopped) {
+          setStatus(false);
+          net.failures++;
+          await sleep(Math.min(5000, 700 * net.failures));
+        }
+      } finally {
+        // 不管怎么离开这一次循环，“正在轮询”的标记都要清掉，不然停了以后再也启动不了
+        net.polling = false;
       }
-      net.polling = false;
       if (!net.stopped) poll();
     }
 

@@ -783,12 +783,18 @@
           item ? { ...item, recipient: rel(item.recipient), payer: rel(item.payer) } : item;
         if (Array.isArray(tribute.entries)) tribute.entries = tribute.entries.map(fixMove);
         if (Array.isArray(tribute.logs)) {
-          // 进贡的牌是明牌，谁都看得到；还贡的牌只有当事人看得到，给别人发一张背面
-          tribute.logs = tribute.logs.map((line) =>
-            line && line.kind === "return" && line.card && line.from !== shift && line.to !== shift
-              ? fixMove({ ...line, card: { ...HIDDEN_CARD } })
-              : fixMove(line)
-          );
+          // 进贡的牌是明牌，谁都看得到；还贡是暗牌，只有当事人看得到：
+          // 给别人发一张背面，文字里也不说是什么牌
+          const players = this.game.players;
+          tribute.logs = tribute.logs.map((line) => {
+            if (!line || line.kind !== "return" || !line.card) return fixMove(line);
+            if (line.from === shift || line.to === shift) return fixMove(line);
+            return fixMove({
+              ...line,
+              card: { ...HIDDEN_CARD },
+              text: `${players[line.from].name} 还贡一张暗牌给 ${players[line.to].name}`,
+            });
+          });
         }
         if (tribute.pendingReturn) tribute.pendingReturn = fixPending(tribute.pendingReturn);
         if (Array.isArray(tribute.pendingReturns)) tribute.pendingReturns = tribute.pendingReturns.map(fixPending);

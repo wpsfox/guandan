@@ -177,6 +177,10 @@ function checkView(table, player, label) {
         involved ? shown.card.id === line.card.id : shown.card.id === "hidden",
         `${label}：还贡的牌${involved ? "当事人应该看得到" : "不该给第三方看"}`
       );
+      // 还贡是暗牌：第三个人的文字说明里也不能说出是什么牌
+      if (!involved) {
+        check(!String(shown.text).includes(E.cardLabel(line.card)), `${label}：还贡的文字说明把牌面告诉了第三方：${shown.text}`);
+      }
     });
   }
   return view;

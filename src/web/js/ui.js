@@ -2244,8 +2244,8 @@
     const game = state.game;
     const token = game ? game.handNumber + ":" + game.finishOrder.join("-") : "";
     state.resultTimer = setTimeout(() => {
-      if (!state.game || state.game !== game || state.screen !== "game") return;
-      if (game.phase !== "roundEnd") return;
+      if (!sameHand(game) || state.screen !== "game") return;
+      if (state.game.phase !== "roundEnd") return;
       if (game.roundResult && game.roundResult.passedA) showMatch();
       else showSettlement();
     }, 850);
@@ -2343,7 +2343,8 @@
     const game = state.game;
     if (!game || game.phase !== "tribute") return;
     const pending = game.tribute && game.tribute.pendingReturn;
-    if (!pending) {
+    // 联机时每个人的屏幕都是“以南家为自己”：还贡的选择框只在收贡的那个人的屏幕上弹
+    if (!pending || (Online.inGame && pending.recipient !== 0)) {
       if (game.phase === "playing") scheduleAI();
       return;
     }
@@ -2449,6 +2450,16 @@
   // 发牌时，进贡和电脑的还贡在规则引擎里是瞬间完成的。这里把刚发生的事“演”一遍：
   // 牌从进贡者飞到收贡者，还贡再飞回去，让玩家看清谁给了谁什么牌。
   // 版面按实际位置算：字幕排在北家头像下面，牌停在字幕和手牌之间，空间不够时牌变小。
+
+  /** 是不是还在同一局里。联机时每次收到新数据，牌局都会换一个新的对象，不能直接比对象。 */
+  function sameHand(game) {
+    return (
+      !!state.game &&
+      !!game &&
+      state.game.handNumber === game.handNumber &&
+      state.game.__match === game.__match
+    );
+  }
 
   function tributeSeen() {
     const game = state.game;
@@ -2675,7 +2686,8 @@
     const layer = $("#tribute-show");
     const stage = $("#tribute-show-stage");
     const captions = $("#tribute-show-captions");
-    const alive = () => state.tributeShow === session && state.game === game && state.screen === "game";
+    // 联机时每收到一次新数据，牌局都会换成一个新的对象；只要还在同一局里，表演就接着演
+    const alive = () => state.tributeShow === session && sameHand(game) && state.screen === "game";
     // 等发牌动画走完一点再开始
     if (!(await showWait(420, session))) return;
     let index = 0;
@@ -2759,7 +2771,7 @@
     });
     session.animations.clear();
     state.tributeShow = null;
-    if (game && state.game === game) markTributeSeen({ paid: true, returned: game.phase !== "tribute" });
+    if (sameHand(game)) markTributeSeen({ paid: true, returned: state.game.phase !== "tribute" });
     afterTributeShow();
   }
 
@@ -5862,6 +5874,9 @@
         if (!isOverlayOpen("settlement-overlay") && !isOverlayOpen("match-overlay")) queueRoundResult();
       } else if (game.phase === "tribute") {
         showTribute();
+      } else if (previous.phase === "tribute" && !state.tributeShow && tributePendingShow()) {
+        // 别人把贡还回来了：把“还贡”这一步演出来（进贡那一步刚才演过了）
+        playTributeShow();
       }
     }
     if (view.room.stage === "roundOver" || view.room.stage === "matchOver") {
@@ -6037,6 +6052,18 @@
       readyButton() {
         const button = $("#result-continue-btn");
         return button ? { text: button.textContent, disabled: button.disabled } : null;
+      },
+      // 模拟手机锁屏（不再收发）和回到前台
+      pause() {
+        if (!Online.net) return false;
+        Online.net.stop();
+        return true;
+      },
+      resume() {
+        if (!Online.net) return false;
+        Online.net.start();
+        Online.net.refresh();
+        return true;
       },
     },
     voiceStatus() {
