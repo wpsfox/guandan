@@ -10,19 +10,30 @@
   const STORE_KEY = "guandan.online.v1";
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-  function loadSaved() {
+  // 身份记两份：sessionStorage 跟着这个窗口走，localStorage 跟着这台设备走。
+  // 先看窗口里的——这样同一台电脑开两个窗口，可以各当一个人。
+  function readStore(storage) {
     try {
-      const data = JSON.parse(root.localStorage && root.localStorage.getItem(STORE_KEY));
+      const data = JSON.parse(storage && storage.getItem(STORE_KEY));
       return data && typeof data === "object" ? data : {};
     } catch (e) {
       return {};
     }
   }
 
-  function storeSaved(all) {
+  function writeStore(storage, all) {
     try {
-      root.localStorage && root.localStorage.setItem(STORE_KEY, JSON.stringify(all));
+      storage && storage.setItem(STORE_KEY, JSON.stringify(all));
     } catch (e) {}
+  }
+
+  function loadSaved() {
+    return { ...readStore(root.localStorage), ...readStore(root.sessionStorage) };
+  }
+
+  function storeSaved(all) {
+    writeStore(root.sessionStorage, all);
+    writeStore(root.localStorage, all);
   }
 
   /**
@@ -97,6 +108,7 @@
       net.id = data.joined.id;
       net.token = data.joined.token;
       net.version = data.view.version;
+      setStatus(true);
       const all = loadSaved();
       all[net.base] = { id: net.id, token: net.token, name: info.name, avatar: info.avatar };
       storeSaved(all);
@@ -115,6 +127,7 @@
     net.act = async (action) => {
       if (!net.id) return { ok: false, error: "还没有入座" };
       const result = await net.request("POST", "/api/act", { id: net.id, token: net.token, action });
+      if (result.status !== 0) setStatus(true);
       return result.ok && result.json && result.json.ok
         ? { ok: true }
         : { ok: false, error: (result.json && result.json.error) || "服务器没有接受这个操作" };
@@ -123,6 +136,7 @@
     /** 房间的公开信息：还没入座时也能看。 */
     net.room = async () => {
       const result = await net.request("GET", "/api/room");
+      if (result.ok) setStatus(true);
       return result.ok && result.json ? result.json.room : null;
     };
 

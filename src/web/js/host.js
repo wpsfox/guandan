@@ -48,11 +48,7 @@
         return result.ok ? ok({ ok: true, version: table.version }) : fail(409, result.error || "现在不能这样做");
       }
       if (pathname === "/api/bye" && method === "POST") {
-        if (table.stage === "lobby") table.leave(id);
-        else {
-          me.lastSeen = 0; // 下一次检查时就按掉线处理
-          table.changed();
-        }
+        table.bye(id); // 牌局里马上按掉线处理；大厅里座位先留几秒（见 Table.bye）
         return ok({ ok: true });
       }
       if (pathname === "/api/state" && method === "GET") {
@@ -95,7 +91,7 @@
       poll,
       pollReady,
       pollBody,
-      tick(now = Date.now()) {
+      tick(now) {
         return table.tick(now);
       },
       get version() {

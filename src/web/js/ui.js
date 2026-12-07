@@ -5411,8 +5411,8 @@
     });
   }
 
-  /** 首页点“联机对局”。 */
-  async function openOnline() {
+  /** 首页点“联机对局”。knownRoom 是已经问到的房间信息，有了就不用再问一次。 */
+  async function openOnline(knownRoom) {
     if (!NET) {
       toast("这个版本里没有联机功能", true);
       return;
@@ -5437,7 +5437,7 @@
     }
     if (/^https?:$/.test(window.location.protocol)) {
       // 这个网页就是服务器发出来的：网址本身就是房间
-      startOnline(window.location.origin);
+      startOnline(window.location.origin, knownRoom);
       return;
     }
     openJoinDialog();
@@ -5477,7 +5477,7 @@
   }
 
   /** 连到一个房间。上次在这个房间里坐过的话，直接回到座位。 */
-  async function startOnline(base) {
+  async function startOnline(base, knownRoom) {
     if (Online.net) Online.net.stop();
     Online.base = base;
     Online.inGame = false;
@@ -5489,7 +5489,7 @@
     Online.net = net;
     showScreen("lobby");
     renderLobby(null);
-    const room = await net.room();
+    const room = knownRoom || (await net.room());
     if (Online.net !== net) return; // 中途换房间了
     if (!room) {
       $("#lobby-sub").textContent = "连不上房间";
@@ -5514,6 +5514,10 @@
   /** 可以发给家人的网址。 */
   function shareUrls() {
     if (Online.server) return (Online.server.addresses || []).map((address) => `http://${address}:${Online.server.port}/`);
+    // 服务器自己知道它在局域网里的网址（用 localhost 打开的页面也能显示给手机用的网址）
+    for (const room of [Online.roomInfo, Online.view && Online.view.room]) {
+      if (room && Array.isArray(room.urls) && room.urls.length) return room.urls;
+    }
     if (/^https?:$/.test(window.location.protocol)) return [`${window.location.origin}/`];
     return [];
   }
@@ -5585,6 +5589,7 @@
       else if (room.stage === "lobby") sub.textContent = `${humans} 个人在房间里`;
       else if (room.stage === "playing") sub.textContent = `牌局进行中 · 第 ${room.handNumber} 局`;
       else sub.textContent = "本局结束";
+      if (net && net.id && !net.connected) sub.textContent = "连接中断，正在重连……";
     }
 
     const urls = shareUrls();
@@ -5619,6 +5624,8 @@
     const joined = !!(net && net.id);
     const join = $("#lobby-join");
     if (join) join.classList.toggle("is-visible", !joined);
+    const leave = $("#lobby-leave-btn");
+    if (leave) leave.hidden = !joined;
     if (!joined) {
       const saved = net && net.saved();
       const nameInput = $("#lobby-name");
@@ -5700,8 +5707,12 @@
   }
 
   function setOnlineStatus(connected) {
-    $("#net-banner")?.toggleAttribute("hidden", connected);
-    $("#lobby-banner")?.toggleAttribute("hidden", connected);
+    $("#net-banner")?.toggleAttribute("hidden", connected || !Online.inGame);
+    $("#lobby-sub")?.classList.toggle("is-error", !connected);
+    if (!connected && state.screen === "lobby") {
+      const sub = $("#lobby-sub");
+      if (sub && Online.net && Online.net.id) sub.textContent = "连接中断，正在重连……";
+    }
   }
 
   /** 离开房间：座位让给别人（牌局已经开始的话，这一场由电脑替打）。 */
@@ -5722,9 +5733,17 @@
     setOnlineStatus(true);
   }
 
-  /** 服务器说这个座位没了（服务器重开过）。 */
+  /** 服务器说这个座位没了（服务器重开过，或者座位让了出去）。 */
   function onlineLost() {
     const wasInGame = Online.inGame;
+    const base = Online.base;
+    if (!wasInGame && base) {
+      // 还在大厅里，没什么可丢的：直接重新入座，不把人踢回首页
+      onlineLeave();
+      toast("座位有了变化，正在重新入座……");
+      startOnline(base);
+      return;
+    }
     goHome();
     toast(wasInGame ? "连接断了：房间已经关闭" : "房间已经关闭", true);
   }
@@ -5824,6 +5843,10 @@
       renderGame();
       if (game.phase === "roundEnd") {
         queueRoundResult();
+      } else if (!previous && game.players.some((player) => player.handCount < 27)) {
+        // 刚坐进来时这一局已经开打了（刷新了页面、掉线后回来）：不重演发牌和进贡，直接接着打
+        if (tributePendingShow()) markTributeSeen({ paid: true, returned: true });
+        beginHand();
       } else {
         dealAnimation();
         Sound.deal();
@@ -6002,11 +6025,18 @@
           connected: !!(Online.net && Online.net.connected),
           seat: Online.view && Online.view.me ? Online.view.me.seat : null,
           stage: Online.view && Online.view.room ? Online.view.room.stage : null,
+          ready: Online.view && Online.view.room ? Online.view.room.ready : null,
+          version: Online.net ? Online.net.version : null,
           screen: state.screen,
         };
       },
       act(action) {
         return onlineAct(action);
+      },
+      // 结算画面上“继续”按钮此刻的样子
+      readyButton() {
+        const button = $("#result-continue-btn");
+        return button ? { text: button.textContent, disabled: button.disabled } : null;
       },
     },
     voiceStatus() {
@@ -6053,6 +6083,7 @@
 
   function boot() {
     bindEvents();
+    window.__gdState = state; // 调试与自动化测试入口（不影响正常游玩）
     syncSettingsUI();
     updateSoundButtons();
     configureHumanSeats();
@@ -6085,7 +6116,22 @@
     Voice.preload();
     if (window.location.protocol === "file:") {
       console.log("掼蛋 · 本地版已启动");
+    } else if (NET) {
+      autoEnterRoom();
     }
+  }
+
+  /**
+   * 这个网页是房间服务器发出来的：打开网址就是想进房间，不用再在首页点一次“联机对局”。
+   * 上次在这个房间坐过的话，直接回到牌桌。只是放在普通网页空间上（没有房间接口）就什么都不做。
+   */
+  async function autoEnterRoom() {
+    const probe = NET.create({});
+    probe.base = window.location.origin;
+    const room = await probe.room();
+    // 探测的这一点时间里，用户自己已经点了“联机对局”：那就听他的
+    if (!room || Online.net || Online.server || Online.joining) return;
+    openOnline(room);
   }
 
   if (document.readyState === "loading") {

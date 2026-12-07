@@ -3,6 +3,7 @@
    2. 座位换算：坐在任何位置，自己都是“南家”，队友、级别都对得上
    3. 真人只靠“自己看到的数据”就能合法出牌，一直打到整场结束
    4. 掉线后电脑代打，回来后接着自己打；托管；中途离开；等下一局入座
+   5. 没人在线时牌桌停下来等；很久没人回来，或者最后一个人走了，牌桌回到大厅
    运行：node tests/online.js */
 "use strict";
 const path = require("path");
@@ -223,6 +224,19 @@ function newTable(seed) {
   return { table, clock };
 }
 
+/** 这些玩家一直在线，轮到他们会出牌（只用自己看到的数据）；时间走过 ms 毫秒。 */
+function runFor(table, clock, players, ms, step = 500) {
+  for (let t = 0; t < ms; t += step) stepGame(table, clock, players, Math.min(step, ms - t));
+}
+
+/** 这些玩家一直在线看着（一直在轮询），但什么都不做；时间走过 ms 毫秒。 */
+function advanceWatching(table, clock, players, ms, step = 500) {
+  for (let t = 0; t < ms; t += step) {
+    for (const player of players) table.touch(player.id);
+    clock.advance(Math.min(step, ms - t), Math.min(step, ms - t));
+  }
+}
+
 /* ---------- 1、2. 入座、开局、各自能看到什么 ---------- */
 console.log("入座、开局……");
 {
@@ -236,19 +250,31 @@ console.log("入座、开局……");
   check(!table.act(b.id, { type: "start" }).ok, "不是房主不能开局");
   check(table.addBot().ok && table.addBot().ok, "加两个电脑");
   check(!table.addBot().ok, "四个座位都满了，不能再加");
+  // 位置都被电脑占着：新来的人直接顶掉一个电脑坐下（人比电脑优先）
   const full = table.join({ name: "晚来的" });
-  check(full.ok && full.seat === null, "座位满了、还没开局的人先等着：" + JSON.stringify(full));
-  check(table.view(full.id).room.waiting.length === 1, "房间信息里应该列出等着的人");
+  check(full.ok && full.seat === 2, "位置被电脑占着时，新来的人应该顶掉一个电脑坐下：" + JSON.stringify(full));
+  check(table.seats[2].kind === "human" && table.seats[2].name === "晚来的", "坐下的是真人，不是电脑");
+  check(table.seats[3].kind === "bot", "另一个电脑先留着");
+  const fifth = table.join({ name: "第五个" });
+  check(fifth.ok && fifth.seat === 3 && table.seats[3].kind === "human", "再来一个人，把最后一个电脑也顶掉");
+  // 四个位置都是真人：再来的人只能等
+  const extra = table.join({ name: "更晚的" });
+  check(extra.ok && extra.seat === null, "四个座位都是真人，还没开局的人先等着：" + JSON.stringify(extra));
+  check(table.view(extra.id).room.waiting.length === 1 && table.view(extra.id).room.waiting[0].name === "更晚的", "房间信息里应该列出等着的人");
+  check(!table.addBot().ok, "真人站着等的时候，更不能加电脑");
   check(table.act(a.id, { type: "config", difficulty: "challenge" }).ok && table.difficulty === "challenge", "房主改难度");
-  check(table.act(a.id, { type: "config", difficulty: "nonsense" }).ok === false, "没有的难度不能设");
+  check(table.act(a.id, { type: "config", difficulty: "nonsense" }).ok === false, "没有这个难度不能设");
 
+  const versionBefore = table.version;
   const start = table.act(a.id, { type: "start" });
   check(start.ok, "开局：" + start.error);
+  check(table.version > versionBefore, "开局以后版本号要加一，不然等着的客户端不知道牌局开始了");
+  const view = table.view(a.id);
+  check(view.version === table.version, "玩家拿到的数据要带着最新的版本号");
   check(table.stage === "playing" && table.game.handNumber === 1, "开局后应该在第 1 局");
-  check(table.seats[3].kind === "bot", "剩下的空座位由电脑补上");
-  // 开局那一刻，等着的人坐到了电脑的座位上
-  check(table.seats[2].kind === "human" && table.seats[2].name === "晚来的" && table.seats[3].kind === "bot", "开局时等着的人坐上电脑的座位");
-  for (const player of [a, b]) checkView(table, table.seatOf(player.id), "开局后 " + table.seatOf(player.id).name);
+  check(table.seats.every((seat) => seat.kind === "human"), "四个真人一桌");
+  check(table.view(extra.id).game === undefined && table.view(extra.id).room.started, "等着的人看得到牌桌开始了，但看不到牌局数据");
+  for (const player of [a, b, full, fifth]) checkView(table, table.seatOf(player.id), "开局后 " + table.seatOf(player.id).name);
 }
 
 sectionDone("入座、开局");
@@ -302,14 +328,26 @@ console.log("掉线、回来、托管、离开……");
   table.act(a.id, { type: "start" });
   check(table.act(a.id, { type: "addBot" }).ok === false, "开局后不能再加电脑");
 
-  // 真人不来消息了：过一阵算掉线，轮到他时电脑代打
+  // 真人不来消息了：过一阵算掉线
   clock.advance(T.DEAD_MS + 500);
   check(table.seatOf(b.id).connected === false, "久没消息的人应该算掉线");
   check(roomStatus(table.view(a.id), 1) === "offline", "别人应该看得到他掉线了");
-  const handBefore = table.game.players[1].hand.length;
-  clock.advance(60000);
-  check(table.game.players[1].hand.length < handBefore || table.game.handNumber > 1, "掉线的人轮到时应该由电脑出牌");
-  check(!table.act(b.id, { type: "pass" }).ok, "掉线期间不该轮到他操作");
+
+  // 一个人都没有（手机都锁屏了、页面都关了）：牌桌停下来等，不能让电脑自己跟自己打
+  const frozenAt = table.game.actionSeq;
+  const handAtFreeze = table.game.handNumber;
+  clock.advance(120000);
+  check(table.game.actionSeq === frozenAt && table.stage === "playing" && table.game.handNumber === handAtFreeze, "没人在线时牌桌应该停下来等");
+
+  // 看他自己名下的记录有没有变多：变多了说明电脑确实替他出过牌。
+  // 甲一直在线（只是看着），乙掉线：轮到乙时电脑代打。
+  // 注意：掉线的人只要发来任何消息，就算重新上线，所以不能替他发请求。
+  const movesOf = (seatIndex) => table.game.log.filter((entry) => entry.seat === seatIndex).length;
+  const movesBefore = movesOf(1);
+  runFor(table, clock, [a], 60000);
+  check(table.seatOf(b.id).connected === false, "乙一直没来消息，一直是掉线状态");
+  check(table.game.actionSeq > frozenAt || table.stage !== "playing", "有人在线后，牌桌接着往下打");
+  check(movesOf(1) > movesBefore, "掉线的人轮到时应该由电脑出牌");
 
   // 回来：带着原来的 id 和 token，回到原来的座位
   const back = table.join({ id: b.id, token: b.token });
@@ -323,9 +361,9 @@ console.log("掉线、回来、托管、离开……");
   check(table.act(b.id, { type: "auto", value: true }).ok, "可以托管");
   check(roomStatus(table.view(a.id), 1) === "auto", "别人应该看得到他在托管");
   check(!table.act(b.id, { type: "pass" }).ok, "托管时不该自己出牌");
-  const before = table.game.players[1].hand.length;
-  clock.advance(90000);
-  check(table.game.players[1].hand.length !== before || table.game.phase !== "playing" || table.stage !== "playing", "托管时电脑替他出牌");
+  const movesBeforeAuto = movesOf(1);
+  runFor(table, clock, [a], 90000);
+  check(movesOf(1) > movesBeforeAuto, "托管时电脑替他出牌");
   check(table.act(b.id, { type: "auto", value: false }).ok, "可以取消托管");
 
   // 中途离开：座位交给电脑，原来等着的人在下一局坐上来
@@ -341,15 +379,75 @@ console.log("掉线、回来、托管、离开……");
   check(table.stage === "playing" && table.seats[0].kind === "human" && table.seats[0].name === "后来的人", "下一局开始时，等着的人坐到电脑的座位上");
   check(table.seats[0].auto === false, "新坐下的人不在托管状态");
 
-  // 结算时没人点准备：等够了时间自动发下一局
+  // 结算时有人在线但没人点准备：等够了时间自动发下一局
   guard = 0;
   while (table.stage === "playing" && guard++ < 20000) stepGame(table, clock, [b, table.seats[0]], 300);
   check(table.stage === "roundOver" || table.stage === "matchOver", "又打到一局结束");
   const hand = table.game.handNumber;
-  clock.advance(T.READY_TIMEOUT + 2000, 500);
-  check(table.stage === "playing" && table.game.handNumber === hand + 1, "结算等够了时间，应该自动发下一局");
+  const match = table.matchId;
+  advanceWatching(table, clock, [b], T.READY_TIMEOUT - 3000);
+  check(table.stage !== "playing" || (table.game.handNumber === hand && table.matchId === match), "还没等够时间，不该自动发下一局");
+  advanceWatching(table, clock, [b], T.READY_TIMEOUT + 6000);
+  check(table.stage === "playing" && (table.game.handNumber === hand + 1 || table.matchId !== match), "结算等够了时间，应该自动发下一局");
+
+  // 结算时一个人都没有：停下来等。回来以后重新给足 45 秒，不一回来就跳过结算画面
+  while (table.stage === "playing" && guard++ < 40000) stepGame(table, clock, [b, table.seats[0]], 300);
+  check(table.stage === "roundOver" || table.stage === "matchOver", "再打到一局结束");
+  const handEmpty = table.game.handNumber;
+  const matchEmpty = table.matchId;
+  const stageEmpty = table.stage;
+  advanceWatching(table, clock, [], T.READY_TIMEOUT + T.DEAD_MS + 20000);
+  check(table.stage === stageEmpty && table.game.handNumber === handEmpty, "没人在线时，结算画面应该停着不动");
+  table.touch(b.id);
+  clock.advance(2000);
+  check(table.stage === stageEmpty && table.game.handNumber === handEmpty, "有人回来的头两秒不该马上跳走");
+  advanceWatching(table, clock, [b], T.READY_TIMEOUT + 6000);
+  check(
+    table.stage === "playing" && (table.game.handNumber === handEmpty + 1 || table.matchId !== matchEmpty),
+    "回来以后等够了时间才发下一局"
+  );
 }
 
 sectionDone("掉线、回来、托管、离开");
+
+/* ---------- 5. 散场：很久没人回来，或者最后一个人走了 ---------- */
+console.log("散场……");
+{
+  // 一个真人加三个电脑：最后这个真人从菜单里离开，牌桌应该直接回到大厅
+  const { table, clock } = newTable(31);
+  const a = table.join({ name: "甲" });
+  table.act(a.id, { type: "start" });
+  check(table.stage === "playing" && table.seats.filter((seat) => seat.kind === "bot").length === 3, "开局时空位由电脑补上");
+  table.act(a.id, { type: "leave" });
+  check(table.stage === "lobby" && table.game === null, "最后一个真人走了，牌桌回到大厅");
+  check(table.seats.every((seat) => seat.kind === null), "回到大厅后电脑让出位置");
+  const b = table.join({ name: "乙" });
+  check(b.seat === 0 && table.isHost(b.id), "新来的人坐得下，并且是房主");
+  table.act(b.id, { type: "addBot" });
+  check(table.act(b.id, { type: "start" }).ok, "一个真人加电脑也能开局");
+  table.act(b.id, { type: "leave" });
+  check(table.stage === "lobby", "这一个真人也走了，同样回大厅，不让电脑空转");
+
+  // 所有人都不在线超过一小时：这一场算散了
+  const { table: t2, clock: c2 } = newTable(32);
+  const c = t2.join({ name: "丙", avatar: 4 });
+  const d = t2.join({ name: "丁", avatar: 6 });
+  t2.act(c.id, { type: "start" });
+  check(t2.stage === "playing", "两个人加两个电脑开局");
+  c2.advance(T.DEAD_MS + 1000);
+  const seqBefore = t2.game.actionSeq;
+  c2.advance(50 * 60 * 1000, 5000);
+  check(t2.stage === "playing" && t2.game.actionSeq === seqBefore, "五十分钟没人回来：牌局还留着，停在原处等");
+  c2.advance(11 * 60 * 1000, 5000);
+  check(t2.stage === "lobby" && t2.game === null, "超过一小时没人回来：这一场散了，回到大厅");
+  check(t2.seats.filter((seat) => seat.kind === "human").length === 2 && t2.seats.every((seat) => seat.kind !== "bot"), "电脑让出位置，真人的座位和名字都留着");
+  check(t2.seats[0].name === "丙" && t2.seats[1].name === "丁", "座位上还是原来的名字");
+  const again = t2.join({ id: d.id, token: d.token });
+  check(again.ok && again.seat === 1 && again.resumed, "原来的人回来，还坐原来的座位");
+  const fresh = t2.join({ name: "新来的" });
+  check(fresh.ok && fresh.seat === 2, "散场以后新来的人有空位坐");
+}
+
+sectionDone("散场");
 console.log(failed ? `失败 ${failed} 项` : "全部通过");
 process.exit(failed ? 1 : 0);

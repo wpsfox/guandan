@@ -22,9 +22,11 @@
   const AVATAR_COUNT = 12; // 和界面的 12 个卡通头像对应
   const BOT_DELAY = [650, 1300]; // 电脑想多久再出牌（毫秒）
   const DEAD_MS = 15000; // 这么久没有消息，就当掉线了
+  const BYE_GRACE = 5000; // 大厅里页面关掉以后，座位留这么久（刷新页面、开着两个窗口都不会丢座位）
   const AUTO_GRACE = 1500; // 掉线或托管后，电脑多久接手
   const READY_TIMEOUT = 45000; // 结算画面最多停多久
-  const IDLE_TIMEOUT = 2000; // 一个真人都没有时，结算停多久
+  const IDLE_TIMEOUT = 2000; // 结算时坐着的真人都掉线了、只有等座位的人在：停多久就发下一局
+  const EMPTY_TIMEOUT = 60 * 60 * 1000; // 一个人都没有这么久，这一场就算散了
   const LOG_KEEP = 70; // 推给玩家的牌局记录只留最近这么多条
   // 不该让这个人看到的牌，一律用这张“背面”代替
   const HIDDEN_CARD = { id: "hidden", suit: "J", rank: 0, deck: 0 };
@@ -118,6 +120,7 @@
         connected: false,
         auto: false, // 托管中：电脑替这个真人出牌
         lastSeen: 0,
+        bye: null, // 大厅里页面关掉的时刻；过几秒没回来就让座
         order: 0,
       }));
       this.waiting = []; // 牌局已经开始才来的人，等下一局入座
@@ -131,6 +134,7 @@
       this.ready = new Set();
       this.botDue = new Map(); // 哪个座位轮到电脑代打、什么时候出
       this.holdUntil = 0; // 发牌后先让动画播完，电脑再动手
+      this.emptySince = null; // 牌桌上一个人都没有，是从什么时候开始的
       this.version = 1;
     }
 
@@ -161,6 +165,11 @@
       return this.seats.filter((seat) => seat.kind === "human");
     }
 
+    /** 现在有没有真人在看着牌桌（坐着的或在等座位的，在线的都算）。 */
+    attended() {
+      return [...this.humans(), ...this.waiting].some((player) => player.connected);
+    }
+
     /** 这个座位此刻是不是由电脑代打。 */
     isInactive(seatIndex) {
       const seat = this.seats[seatIndex];
@@ -176,8 +185,43 @@
     touch(id) {
       const now = this.now();
       for (const player of [...this.seats, ...this.waiting]) {
-        if (player.id === id) player.lastSeen = now;
+        if (player.id === id) {
+          player.lastSeen = now;
+          player.bye = null;
+        }
       }
+    }
+
+    /**
+     * 玩家的页面关掉了（或者刷新了）。
+     * 牌局里：马上按掉线处理，电脑好接手。
+     * 大厅里：座位先留一会儿——刷新页面要一两秒，同一个人开着两个窗口时另一个还在用。
+     */
+    bye(id) {
+      const player = this.seatOf(id) || this.waitingOf(id);
+      if (!player) return { ok: false, error: "没有这个玩家" };
+      if (this.stage !== "lobby") player.lastSeen = 0;
+      else player.bye = this.now();
+      this.changed();
+      return { ok: true };
+    }
+
+    /** 大厅里，关掉页面好几秒还没回来的人：座位让出来。 */
+    releaseBye(now) {
+      let dirty = false;
+      for (const seat of this.humans()) {
+        if (seat.bye != null && now - Math.max(seat.bye, seat.lastSeen) >= BYE_GRACE) {
+          this.leave(seat.id);
+          dirty = true;
+        }
+      }
+      for (const entry of Array.from(this.waiting)) {
+        if (entry.bye != null && now - Math.max(entry.bye, entry.lastSeen) >= BYE_GRACE) {
+          this.waiting.splice(this.waiting.indexOf(entry), 1);
+          dirty = true;
+        }
+      }
+      return dirty;
     }
 
     pickAvatar(preferred, self) {
@@ -231,10 +275,15 @@
         connected: true,
         auto: false,
         lastSeen: this.now(),
+        bye: null,
         order: ++this.order,
       };
       player.avatar = this.pickAvatar(player.avatar, player);
-      const free = this.stage === "lobby" ? this.seats.find((item) => !item.kind) : null;
+      // 还没开局：有空位就坐。位置都被电脑占着的话，顶掉一个电脑（人比电脑优先）
+      const free =
+        this.stage === "lobby"
+          ? this.seats.find((item) => !item.kind) || this.seats.find((item) => item.kind === "bot")
+          : null;
       if (free) Object.assign(free, player, { seat: free.seat });
       else this.waiting.push(player);
       this.changed();
@@ -260,12 +309,34 @@
         }
         this.ready.delete(id);
         this.fillSeats();
+        // 最后一个真人也走了：没必要让电脑自己跟自己打，牌桌直接回到大厅
+        if (!this.humans().length && !this.waiting.length) {
+          this.abandon();
+          return { ok: true };
+        }
       } else {
         const index = this.waiting.findIndex((entry) => entry.id === id);
         if (index >= 0) this.waiting.splice(index, 1);
       }
       this.changed();
       return { ok: true };
+    }
+
+    /** 这一场散了，牌桌回到大厅。电脑让出位置；真人的座位和名字都留着，回来的人接着坐。 */
+    abandon() {
+      for (const seat of this.seats) {
+        if (seat.kind === "bot") {
+          Object.assign(seat, { kind: null, name: "", avatar: 0, connected: false, order: 0 });
+        }
+      }
+      this.stage = "lobby";
+      this.game = null;
+      this.ready = new Set();
+      this.botDue.clear();
+      this.emptySince = null;
+      this.fillSeats();
+      this.changed();
+      return true;
     }
 
     turnToBot(seat) {
@@ -284,15 +355,14 @@
       if (this.game) this.game.players[seat.seat].name = seat.name;
     }
 
-    /** 有空位时，让等着的第一个人入座（只在还没开局时）。 */
+    /** 还没开局时，让等着的人入座：先坐空位，位置都被电脑占着就顶掉一个电脑。 */
     fillSeats() {
       if (this.stage !== "lobby") return;
-      for (const seat of this.seats) {
-        if (seat.kind) continue;
-        let index = this.waiting.findIndex((entry) => entry.connected);
-        if (index < 0) index = this.waiting.length ? 0 : -1;
-        if (index < 0) return;
-        const player = this.waiting.splice(index, 1)[0];
+      while (this.waiting.length) {
+        const index = this.waiting.findIndex((entry) => entry.connected);
+        const seat = this.seats.find((item) => !item.kind) || this.seats.find((item) => item.kind === "bot");
+        if (!seat) return;
+        const player = this.waiting.splice(index >= 0 ? index : 0, 1)[0];
         player.order = ++this.order;
         Object.assign(seat, player, { seat: seat.seat });
       }
@@ -381,6 +451,7 @@
       this.syncHumans();
       this.game.startMatch();
       this.beginHand();
+      this.changed(); // 开局本身不走规则引擎，得自己说一声“有变化”
     }
 
     /** 一局结束后、下一局发牌前：等着的真人坐到电脑的座位上。 */
@@ -524,6 +595,7 @@
      */
     tick(now = this.now()) {
       let dirty = false;
+      const wasAttended = this.attended();
       for (const player of [...this.humans(), ...this.waiting]) {
         const alive = now - player.lastSeen < DEAD_MS;
         if (alive !== player.connected) {
@@ -532,8 +604,23 @@
         }
       }
       if (this.stage === "lobby" || !this.game) {
+        if (this.stage === "lobby" && this.releaseBye(now)) dirty = true;
         if (dirty) this.changed();
         return dirty;
+      }
+      if (!this.attended()) {
+        // 一个人都没有了（手机都锁屏了、页面都关了）：电脑自己跟自己打没有意义，牌桌停下来等
+        if (this.emptySince == null) this.emptySince = now;
+        else if (now - this.emptySince >= EMPTY_TIMEOUT) return this.abandon();
+        if (dirty) this.changed();
+        return dirty;
+      }
+      if (!wasAttended) {
+        // 有人回来了：接着刚才那一手打。先缓一缓，等他把牌桌画好
+        this.emptySince = null;
+        this.botDue.clear();
+        if (this.stage === "playing") this.holdUntil = Math.max(this.holdUntil, now + 1800);
+        if (this.stage === "roundOver" || this.stage === "matchOver") this.stageAt = now;
       }
       const game = this.game;
       if (game.phase === "playing") {
@@ -571,10 +658,13 @@
       return dirty;
     }
 
-    /** 结算画面能不能进入下一步：该准备的真人都准备好了，或者等够了时间。 */
+    /**
+     * 结算画面能不能进入下一步：该准备的真人都准备好了，或者等够了时间。
+     * 坐着的真人都掉线了、只有等座位的人在线：也发下一局，好让他坐下。
+     */
     canAdvance(now) {
       const need = this.humans().filter((seat) => seat.connected);
-      if (!need.length) return now - this.stageAt >= IDLE_TIMEOUT;
+      if (!need.length) return this.attended() && now - this.stageAt >= IDLE_TIMEOUT;
       if (need.every((seat) => this.ready.has(seat.id))) return true;
       return now - this.stageAt >= READY_TIMEOUT;
     }

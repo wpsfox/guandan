@@ -156,20 +156,35 @@ async function main() {
 
   /* ---------- 3. 离开 ---------- */
   console.log("离开……");
-  const again = await startServer({ port: 0, pollWait: 400, tries: 0 });
+  // 用一个可以拨动的时钟：大厅里页面关掉以后座位要留几秒，测试里不想真等
+  let fakeNow = 1000000;
+  const again = await startServer({ port: 0, pollWait: 400, tries: 0, table: new T.Table({ now: () => fakeNow }) });
   const base2 = `http://127.0.0.1:${again.port}`;
+  const roomNow = async () => (await (await fetch(base2 + "/api/room")).json()).room;
   const first = await (await fetch(base2 + "/api/join", { method: "POST", body: JSON.stringify({ name: "一个人" }) })).json();
   check(first.joined.seat === 0, "新房间里第一个人坐 0 号位");
   const roomInfo = await (await fetch(base2 + "/api/room")).json();
   check(roomInfo.room.seats[0].name === "一个人" && roomInfo.room.seats[1].kind === null, "房间信息里能看到谁坐在哪");
-  const bye = await fetch(base2 + "/api/bye", { method: "POST", body: JSON.stringify({ id: first.joined.id, token: first.joined.token }) });
-  check(bye.status === 200, "可以离开");
-  const after = await (await fetch(base2 + "/api/room")).json();
-  check(after.room.seats[0].kind === null, "大厅里离开后座位空出来");
+  const sayBye = () =>
+    fetch(base2 + "/api/bye", { method: "POST", body: JSON.stringify({ id: first.joined.id, token: first.joined.token }) });
+  check((await sayBye()).status === 200, "可以离开");
+  check((await roomNow()).seats[0].kind === "human", "大厅里页面刚关掉时，座位先留几秒（刷新页面要一两秒）");
+  // 刷新页面回来了：还是原来的座位
+  const refreshed = await (await fetch(base2 + "/api/join", { method: "POST", body: JSON.stringify({ id: first.joined.id, token: first.joined.token }) })).json();
+  check(refreshed.joined.seat === 0 && refreshed.joined.resumed === true, "刷新页面回来的人坐回原来的座位");
+  // 真的走了：过几秒座位才空出来
+  fakeNow += 3000;
+  await sayBye();
+  fakeNow += 3000;
+  await sleep(350);
+  check((await roomNow()).seats[0].kind === "human", "才过了三秒，座位还留着");
+  fakeNow += 3000;
+  await sleep(350);
+  check((await roomNow()).seats[0].kind === null, "关掉页面超过几秒没回来，座位空出来");
   const lost = await fetch(`${base2}/api/poll?id=${first.joined.id}&token=${first.joined.token}&since=0`);
-  check(lost.status === 403, "离开后原来的 token 不能再用");
+  check(lost.status === 403, "座位让出去以后，原来的 token 不能再用");
   const back = await (await fetch(base2 + "/api/join", { method: "POST", body: JSON.stringify({ id: first.joined.id, token: first.joined.token }) })).json();
-  check(back.joined.resumed === false, "离开后再来算新人");
+  check(back.joined.resumed === false && back.joined.seat === 0, "离开后再来算新人，有空位就坐下");
   again.close();
   server.close();
   await sleep(100);

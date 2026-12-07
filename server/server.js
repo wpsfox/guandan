@@ -168,6 +168,9 @@ function startServer(options = {}) {
             }
           }
           const out = host.handle(req.method, target, body);
+          // 把局域网网址告诉页面：大厅里要显示给手机用的网址
+          if (out.body && out.body.room) out.body.room.urls = server.urls || [];
+          if (out.body && out.body.view && out.body.view.room) out.body.view.room.urls = server.urls || [];
           if (!res.writableEnded) sendJSON(res, out.status, out.body);
           flush();
         })
@@ -190,7 +193,7 @@ function startServer(options = {}) {
     clearInterval(timer);
   });
   const timer = setInterval(() => {
-    if (host.tick(Date.now())) flush();
+    if (host.tick()) flush();
   }, TICK_MS);
 
   return new Promise((resolve, reject) => {

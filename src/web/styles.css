@@ -3370,3 +3370,4 @@ body.font-large .setting-copy span { font-size: 11px; }
 .seat-name[hidden] { display: none; }
 .seat-name.is-away { color: #ffb9b0; }
 .menu-row[hidden], .table-btn[hidden], .mini-gold-btn[hidden], .segmented[hidden], .link-btn[hidden], .lobby-hint[hidden] { display: none; }
+.lobby-heading small.is-error { color: #ffb9b0; }
