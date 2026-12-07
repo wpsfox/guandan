@@ -1,0 +1,749 @@
+/* =========================================================
+   掼蛋 · 联机房间的核心
+   一个 Table 就是一张牌桌：谁坐在哪、什么时候发牌、谁走了让电脑顶上、
+   每个玩家各自能看到什么。它只管数据，不管网络——收发消息由外面的
+   host.js 负责。这样同一套规则既能跑在 Node 服务器上，也能跑在 App 里，
+   还能在测试里直接调用。
+   ========================================================= */
+(function (root, factory) {
+  const hasRequire = typeof require === "function";
+  const api = factory(
+    root.GDEngine || (hasRequire ? require("./engine.js") : null),
+    root.GDAI || (hasRequire ? require("./ai.js") : null)
+  );
+  if (typeof module === "object" && module.exports) module.exports = api;
+  root.GDTable = api;
+})(typeof globalThis !== "undefined" ? globalThis : this, function (E, AI) {
+  "use strict";
+  if (!E || !AI) throw new Error("GDTable requires GDEngine and GDAI");
+
+  const CODE_CHARS = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"; // 去掉 0/O、1/I/L 这些容易看错的
+  const BOT_NAMES = ["电脑·小掼", "电脑·阿蛋", "电脑·老K", "电脑·阿九"];
+  const AVATAR_COUNT = 12; // 和界面的 12 个卡通头像对应
+  const BOT_DELAY = [650, 1300]; // 电脑想多久再出牌（毫秒）
+  const DEAD_MS = 15000; // 这么久没有消息，就当掉线了
+  const AUTO_GRACE = 1500; // 掉线或托管后，电脑多久接手
+  const READY_TIMEOUT = 45000; // 结算画面最多停多久
+  const IDLE_TIMEOUT = 2000; // 一个真人都没有时，结算停多久
+  const LOG_KEEP = 70; // 推给玩家的牌局记录只留最近这么多条
+  // 不该让这个人看到的牌，一律用这张“背面”代替
+  const HIDDEN_CARD = { id: "hidden", suit: "J", rank: 0, deck: 0 };
+
+  function randomText(length, rng) {
+    let text = "";
+    for (let i = 0; i < length; i++) text += CODE_CHARS[Math.floor(rng() * CODE_CHARS.length)];
+    return text;
+  }
+
+  function roomCode(rng) {
+    return randomText(4, rng);
+  }
+
+  function makeToken(rng) {
+    return randomText(20, rng);
+  }
+
+  /** 名字只留中文、字母、数字和几个符号，最多 8 个字。 */
+  function cleanName(raw) {
+    const text = String(raw == null ? "" : raw)
+      .replace(/[^\p{Script=Han}\p{L}\p{N} ·-]/gu, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    return Array.from(text).slice(0, 8).join("");
+  }
+
+  function clampAvatar(value) {
+    const index = Number(value);
+    return Number.isInteger(index) && index >= 0 && index < AVATAR_COUNT ? index : 0;
+  }
+
+  /** 推给玩家的记录只留界面用得到的字段，别把整手牌都带出去。 */
+  function slimLog(log) {
+    const out = [];
+    for (let i = Math.max(0, log.length - LOG_KEEP); i < log.length; i++) {
+      const entry = log[i];
+      const item = { kind: entry.kind, text: entry.text };
+      if (Number.isInteger(entry.seat)) item.seat = entry.seat;
+      if (entry.seq != null) item.seq = entry.seq;
+      if (entry.kind === "play" && entry.play) item.play = { type: entry.play.type, bomb: !!entry.play.bomb };
+      out.push(item);
+    }
+    return out;
+  }
+
+  function rotateResult(result, shift) {
+    if (!result) return result;
+    const copy = { ...result };
+    for (const key of ["firstSeat", "partnerSeat"]) {
+      if (Number.isInteger(copy[key])) copy[key] = (copy[key] - shift + 4) % 4;
+    }
+    if (Array.isArray(copy.finishOrder)) copy.finishOrder = copy.finishOrder.map((seat) => (seat - shift + 4) % 4);
+    if (Array.isArray(copy.finishPlaces)) {
+      copy.finishPlaces = copy.finishPlaces.map((item) => ({ ...item, seat: (item.seat - shift + 4) % 4 }));
+    }
+    if (Array.isArray(copy.descriptions)) {
+      copy.descriptions = copy.descriptions.map((item) => ({ ...item, seat: (item.seat - shift + 4) % 4 }));
+    }
+    return copy;
+  }
+
+  // 玩家坐在东家或西家时，他这一队在规则引擎里是“1 队”。转成以他为准之后，
+  // 所有按队伍编号存的数据（级别、获胜队）都要对调，界面才能一律叫“我方 / 对方”。
+  const flipTeam = (team) => (team === 0 ? 1 : team === 1 ? 0 : team);
+  const swapPair = (list) => (Array.isArray(list) ? [list[1], list[0]] : list);
+  function flipResult(result) {
+    if (!result) return result;
+    return {
+      ...result,
+      activeTeam: flipTeam(result.activeTeam),
+      winnerTeam: flipTeam(result.winnerTeam),
+      teamLevelsBefore: swapPair(result.teamLevelsBefore),
+      teamLevelsAfter: swapPair(result.teamLevelsAfter),
+    };
+  }
+
+  class Table {
+    constructor(options = {}) {
+      this.rng = options.rng || Math.random;
+      this.now = options.now || (() => Date.now()); // 当前时间，测试里可以替换成可控的时钟
+      this.code = options.code || roomCode(this.rng);
+      this.difficulty = options.difficulty || "standard";
+      this.seats = [0, 1, 2, 3].map((seat) => ({
+        seat,
+        kind: null, // "human" | "bot" | null
+        id: null,
+        token: null,
+        name: "",
+        avatar: 0,
+        connected: false,
+        auto: false, // 托管中：电脑替这个真人出牌
+        lastSeen: 0,
+        order: 0,
+      }));
+      this.waiting = []; // 牌局已经开始才来的人，等下一局入座
+      this.order = 0;
+      this.serial = 0;
+      this.botSerial = 0;
+      this.game = null;
+      this.matchId = 0;
+      this.stage = "lobby"; // lobby | playing | roundOver | matchOver
+      this.stageAt = 0;
+      this.ready = new Set();
+      this.botDue = new Map(); // 哪个座位轮到电脑代打、什么时候出
+      this.holdUntil = 0; // 发牌后先让动画播完，电脑再动手
+      this.version = 1;
+    }
+
+    // ---------- 基础查询 ----------
+
+    seatOf(id) {
+      return this.seats.find((seat) => seat.kind === "human" && seat.id === id) || null;
+    }
+
+    waitingOf(id) {
+      return this.waiting.find((entry) => entry.id === id) || null;
+    }
+
+    hostSeat() {
+      let host = null;
+      for (const seat of this.seats) {
+        if (seat.kind === "human" && (!host || seat.order < host.order)) host = seat;
+      }
+      return host;
+    }
+
+    isHost(id) {
+      const host = this.hostSeat();
+      return !!host && host.id === id;
+    }
+
+    humans() {
+      return this.seats.filter((seat) => seat.kind === "human");
+    }
+
+    /** 这个座位此刻是不是由电脑代打。 */
+    isInactive(seatIndex) {
+      const seat = this.seats[seatIndex];
+      return !seat || seat.kind !== "human" || !seat.connected || seat.auto;
+    }
+
+    /** 每次牌桌有变化都调用：版本号加一，轮询的客户端就知道该拿新数据了。 */
+    changed() {
+      this.version++;
+    }
+
+    /** 客户端每次来消息都记一下时间，用来判断掉线。 */
+    touch(id) {
+      const now = this.now();
+      for (const player of [...this.seats, ...this.waiting]) {
+        if (player.id === id) player.lastSeen = now;
+      }
+    }
+
+    pickAvatar(preferred, self) {
+      const used = new Set(
+        [...this.seats, ...this.waiting]
+          .filter((player) => player.kind === "human" && player !== self)
+          .map((player) => player.avatar)
+      );
+      if (preferred != null && preferred >= 0 && preferred < AVATAR_COUNT && !used.has(preferred)) return preferred;
+      for (let index = 0; index < AVATAR_COUNT; index++) {
+        if (!used.has(index)) return index;
+      }
+      return preferred == null ? 0 : preferred;
+    }
+
+    // ---------- 入座、离开 ----------
+
+    /**
+     * 有人进来。带着原来的 id 和 token 就是回到自己的座位。
+     * 返回 { ok, id, token, seat, resumed }；seat 为 null 表示在等下一局。
+     */
+    join(input = {}) {
+      const id = typeof input.id === "string" ? input.id : null;
+      const token = typeof input.token === "string" ? input.token : null;
+      let seat = id ? this.seatOf(id) : null;
+      let entry = id && !seat ? this.waitingOf(id) : null;
+      if ((seat || entry) && (seat || entry).token !== token) {
+        seat = null;
+        entry = null; // token 对不上：当作新人
+      }
+
+      if (seat || entry) {
+        const player = seat || entry;
+        const name = cleanName(input.name);
+        if (name) player.name = name;
+        if (input.avatar != null) player.avatar = this.pickAvatar(clampAvatar(input.avatar), player);
+        player.connected = true;
+        player.lastSeen = this.now();
+        if (entry) this.fillSeats();
+        this.changed();
+        const seated = this.seatOf(player.id);
+        return { ok: true, id: player.id, token: player.token, seat: seated ? seated.seat : null, resumed: true };
+      }
+
+      const player = {
+        kind: "human",
+        id: `p${++this.serial}${randomText(4, this.rng)}`,
+        token: makeToken(this.rng),
+        name: cleanName(input.name) || "玩家",
+        avatar: clampAvatar(input.avatar),
+        connected: true,
+        auto: false,
+        lastSeen: this.now(),
+        order: ++this.order,
+      };
+      player.avatar = this.pickAvatar(player.avatar, player);
+      const free = this.stage === "lobby" ? this.seats.find((item) => !item.kind) : null;
+      if (free) Object.assign(free, player, { seat: free.seat });
+      else this.waiting.push(player);
+      this.changed();
+      return { ok: true, id: player.id, token: player.token, seat: free ? free.seat : null, resumed: false };
+    }
+
+    /** 离开。牌局已经开始的，座位交给电脑。 */
+    leave(id) {
+      const seat = this.seatOf(id);
+      if (seat) {
+        if (this.stage === "lobby") {
+          Object.assign(seat, {
+            kind: null,
+            id: null,
+            token: null,
+            name: "",
+            connected: false,
+            auto: false,
+            order: 0,
+          });
+        } else {
+          this.turnToBot(seat);
+        }
+        this.ready.delete(id);
+        this.fillSeats();
+      } else {
+        const index = this.waiting.findIndex((entry) => entry.id === id);
+        if (index >= 0) this.waiting.splice(index, 1);
+      }
+      this.changed();
+      return { ok: true };
+    }
+
+    turnToBot(seat) {
+      this.botSerial++;
+      Object.assign(seat, {
+        kind: "bot",
+        id: null,
+        token: null,
+        name: BOT_NAMES[this.botSerial % BOT_NAMES.length],
+        avatar: this.pickAvatar(null, null),
+        connected: true,
+        auto: false,
+        lastSeen: 0,
+        order: 0,
+      });
+      if (this.game) this.game.players[seat.seat].name = seat.name;
+    }
+
+    /** 有空位时，让等着的第一个人入座（只在还没开局时）。 */
+    fillSeats() {
+      if (this.stage !== "lobby") return;
+      for (const seat of this.seats) {
+        if (seat.kind) continue;
+        let index = this.waiting.findIndex((entry) => entry.connected);
+        if (index < 0) index = this.waiting.length ? 0 : -1;
+        if (index < 0) return;
+        const player = this.waiting.splice(index, 1)[0];
+        player.order = ++this.order;
+        Object.assign(seat, player, { seat: seat.seat });
+      }
+    }
+
+    // ---------- 房间设置（房主操作） ----------
+
+    addBot(seatIndex) {
+      if (this.stage !== "lobby") return { ok: false, error: "牌局已经开始" };
+      const seat = Number.isInteger(seatIndex) ? this.seats[seatIndex] : this.seats.find((item) => !item.kind);
+      if (!seat || seat.kind) return { ok: false, error: "这个座位有人" };
+      this.botSerial++;
+      Object.assign(seat, {
+        kind: "bot",
+        id: null,
+        token: null,
+        name: BOT_NAMES[this.botSerial % BOT_NAMES.length],
+        avatar: this.pickAvatar(null, null),
+        connected: true,
+        auto: false,
+        lastSeen: 0,
+        order: 0,
+      });
+      this.changed();
+      return { ok: true, seat: seat.seat };
+    }
+
+    removeBot(seatIndex) {
+      if (this.stage !== "lobby") return { ok: false, error: "牌局已经开始" };
+      const seat = this.seats[seatIndex];
+      if (!seat || seat.kind !== "bot") return { ok: false, error: "这个座位不是电脑" };
+      Object.assign(seat, { kind: null, name: "", avatar: 0, connected: false });
+      this.fillSeats();
+      this.changed();
+      return { ok: true };
+    }
+
+    setDifficulty(value) {
+      if (!AI.DIFFICULTY[value]) return { ok: false, error: "没有这个难度" };
+      this.difficulty = value;
+      if (this.game) this.game.options.difficulty = value;
+      this.changed();
+      return { ok: true };
+    }
+
+    // ---------- 开局、下一局 ----------
+
+    start() {
+      if (this.stage !== "lobby") return { ok: false, error: "牌局已经开始" };
+      if (!this.seats.some((seat) => seat.kind === "human")) return { ok: false, error: "还没有人入座" };
+      for (const seat of this.seats) {
+        if (!seat.kind) {
+          this.botSerial++;
+          Object.assign(seat, {
+            kind: "bot",
+            name: BOT_NAMES[this.botSerial % BOT_NAMES.length],
+            avatar: this.pickAvatar(null, null),
+            connected: true,
+          });
+        }
+      }
+      this.newMatch();
+      return { ok: true };
+    }
+
+    syncNames() {
+      if (!this.game) return;
+      for (const seat of this.seats) this.game.players[seat.seat].name = seat.name || seat.seat;
+    }
+
+    /** 发牌前告诉规则引擎哪些座位是真人：还贡时，真人的那一张要等他自己挑。 */
+    syncHumans() {
+      if (!this.game) return;
+      const seats = this.seats.filter((seat) => seat.kind === "human").map((seat) => seat.seat);
+      this.game.options.humanSeats = seats;
+      this.game.players.forEach((player, index) => {
+        player.isHuman = seats.includes(index);
+      });
+    }
+
+    newMatch() {
+      this.seatWaiting();
+      this.matchId++;
+      this.game = new E.Game({ humanSeats: [], difficulty: this.difficulty, rng: this.rng });
+      this.syncNames();
+      this.syncHumans();
+      this.game.startMatch();
+      this.beginHand();
+    }
+
+    /** 一局结束后、下一局发牌前：等着的真人坐到电脑的座位上。 */
+    seatWaiting() {
+      for (const seat of this.seats) {
+        if (seat.kind !== "bot" || !this.waiting.length) continue;
+        const index = this.waiting.findIndex((entry) => entry.connected);
+        if (index < 0) continue;
+        const player = this.waiting.splice(index, 1)[0];
+        player.order = ++this.order;
+        Object.assign(seat, player, { seat: seat.seat, auto: false });
+      }
+    }
+
+    beginHand() {
+      this.stage = "playing";
+      this.ready = new Set();
+      this.botDue.clear();
+      const tribute = this.game.tribute;
+      const hasTribute = !!tribute && !tribute.anti && (tribute.logs || []).length > 0;
+      // 发牌和进贡的动画还没播完时，电脑先别动手
+      this.holdUntil = this.now() + (hasTribute ? 5500 : 1800);
+    }
+
+    // ---------- 玩家的操作 ----------
+
+    /** 返回 { ok, error }。action.type 决定做什么。 */
+    act(id, action) {
+      if (!action || typeof action.type !== "string") return { ok: false, error: "看不懂这个操作" };
+      this.touch(id); // 能发操作来，说明这个人还在线
+      const seat = this.seatOf(id);
+      const type = action.type;
+
+      if (type === "auto") {
+        if (!seat) return { ok: false, error: "你还没有座位" };
+        seat.auto = !!action.value;
+        this.changed();
+        return { ok: true };
+      }
+      if (type === "leave") return this.leave(id);
+
+      if (type === "ready") {
+        if (!seat) return { ok: false, error: "你还没有座位" };
+        if (this.stage !== "roundOver" && this.stage !== "matchOver") return { ok: false, error: "现在不是结算的时候" };
+        this.ready.add(id);
+        this.changed();
+        if (this.canAdvance(this.now())) this.advance();
+        return { ok: true };
+      }
+
+      if (["addBot", "removeBot", "config", "start", "kick"].includes(type)) {
+        if (!seat || !this.isHost(id)) return { ok: false, error: "只有房主能这样做" };
+        if (type === "addBot") return this.addBot(action.seat);
+        if (type === "removeBot") return this.removeBot(action.seat);
+        if (type === "config") return this.setDifficulty(action.difficulty);
+        if (type === "kick") {
+          const target = this.seats[action.seat];
+          if (target && target.kind === "human") return this.leave(target.id);
+          return { ok: false, error: "这个座位没有玩家" };
+        }
+        return this.start();
+      }
+
+      if (!seat) return { ok: false, error: "你还没有座位" };
+      if (this.stage === "lobby" || !this.game) return { ok: false, error: "还没开局" };
+      if (seat.auto) return { ok: false, error: "托管中，先取消托管" };
+      const game = this.game;
+
+      if (type === "return") {
+        const pending = game.tribute && game.tribute.pendingReturn;
+        if (game.phase !== "tribute" || !pending || pending.recipient !== seat.seat) {
+          return { ok: false, error: "现在轮不到你还贡" };
+        }
+        const result = game.returnTribute(seat.seat, action.card);
+        if (!result.ok) return { ok: false, error: result.error };
+        this.afterEngine();
+        return { ok: true };
+      }
+
+      if (game.phase !== "playing") return { ok: false, error: "现在不能出牌" };
+      if (game.turn !== seat.seat) return { ok: false, error: "还没轮到你" };
+      const result = type === "play" ? game.play(seat.seat, action.cards) : type === "pass" ? game.pass(seat.seat) : null;
+      if (!result) return { ok: false, error: "看不懂这个操作" };
+      if (!result.ok) return { ok: false, error: result.error };
+      this.botDue.delete(seat.seat);
+      this.afterEngine();
+      return { ok: true };
+    }
+
+    /** 规则引擎走了一步之后：看看是不是该进入结算。 */
+    afterEngine() {
+      const game = this.game;
+      if (!game) return;
+      if (game.phase === "roundEnd" && this.stage === "playing") {
+        this.stage = game.roundResult && game.roundResult.passedA ? "matchOver" : "roundOver";
+        this.stageAt = this.now();
+        this.ready = new Set();
+        this.botDue.clear();
+      }
+      this.changed();
+    }
+
+    // ---------- 电脑代打 ----------
+
+    botDelay() {
+      return BOT_DELAY[0] + this.rng() * (BOT_DELAY[1] - BOT_DELAY[0]);
+    }
+
+    botMove(seatIndex) {
+      const game = this.game;
+      const difficulty = this.difficulty;
+      const decision = AI.chooseTurn(game, seatIndex, difficulty);
+      let result = null;
+      if (decision && decision.action === "play" && Array.isArray(decision.cards)) {
+        result = game.play(seatIndex, decision.cards);
+      }
+      if (!result || !result.ok) {
+        const candidates = AI.generateCandidates(
+          game.players[seatIndex].hand,
+          game.level,
+          game.trick ? game.trick.lastPlay : null
+        );
+        if (candidates.length) result = game.play(seatIndex, candidates[0].ids);
+      }
+      if (!result || !result.ok) result = game.pass(seatIndex);
+      if (!result || !result.ok) return;
+      this.afterEngine();
+    }
+
+    /** 电脑替掉线（或托管）的真人还贡。 */
+    botReturn(seatIndex) {
+      const game = this.game;
+      const card = game.autoPickReturnCard(seatIndex);
+      if (card) game.returnTribute(seatIndex, card.id, true);
+      this.afterEngine();
+    }
+
+    /**
+     * 每隔一小会儿调用一次：更新掉线状态，让该出牌的电脑出牌，
+     * 结算后看是不是该发下一局的牌。返回 true 表示牌桌有变化。
+     */
+    tick(now = this.now()) {
+      let dirty = false;
+      for (const player of [...this.humans(), ...this.waiting]) {
+        const alive = now - player.lastSeen < DEAD_MS;
+        if (alive !== player.connected) {
+          player.connected = alive;
+          dirty = true;
+        }
+      }
+      if (this.stage === "lobby" || !this.game) {
+        if (dirty) this.changed();
+        return dirty;
+      }
+      const game = this.game;
+      if (game.phase === "playing") {
+        const seat = game.turn;
+        if (seat != null && this.isInactive(seat)) {
+          const isBot = this.seats[seat].kind === "bot";
+          if (!this.botDue.has(seat)) {
+            this.botDue.set(seat, Math.max(now + this.botDelay(), isBot ? this.holdUntil : now + AUTO_GRACE));
+          } else if (now >= this.botDue.get(seat)) {
+            this.botDue.delete(seat);
+            this.botMove(seat);
+            dirty = true;
+          }
+        } else if (seat != null) {
+          this.botDue.delete(seat);
+        }
+      } else if (game.phase === "tribute") {
+        const pending = game.tribute && game.tribute.pendingReturn;
+        if (pending && this.isInactive(pending.recipient)) {
+          if (!this.botDue.has(pending.recipient)) this.botDue.set(pending.recipient, now + 900);
+          else if (now >= this.botDue.get(pending.recipient)) {
+            this.botDue.delete(pending.recipient);
+            this.botReturn(pending.recipient);
+            dirty = true;
+          }
+        }
+      }
+      if (this.stage === "roundOver" || this.stage === "matchOver") {
+        if (this.canAdvance(now)) {
+          this.advance();
+          dirty = true;
+        }
+      }
+      if (dirty) this.changed();
+      return dirty;
+    }
+
+    /** 结算画面能不能进入下一步：该准备的真人都准备好了，或者等够了时间。 */
+    canAdvance(now) {
+      const need = this.humans().filter((seat) => seat.connected);
+      if (!need.length) return now - this.stageAt >= IDLE_TIMEOUT;
+      if (need.every((seat) => this.ready.has(seat.id))) return true;
+      return now - this.stageAt >= READY_TIMEOUT;
+    }
+
+    advance() {
+      if (this.stage === "roundOver") {
+        this.seatWaiting();
+        this.syncNames();
+        this.syncHumans();
+        if (!this.game.nextHand()) return;
+        this.beginHand();
+      } else if (this.stage === "matchOver") {
+        this.newMatch();
+      }
+      this.changed();
+    }
+
+    // ---------- 给玩家看的数据 ----------
+
+    /** 每个座位此刻轮到电脑代打的原因："bot" | "offline" | "auto" | null。 */
+    seatStatus(seat) {
+      if (seat.kind === "bot") return "bot";
+      if (seat.kind !== "human") return null;
+      if (seat.auto) return "auto";
+      if (!seat.connected) return "offline";
+      return null;
+    }
+
+    roomView() {
+      const host = this.hostSeat();
+      const needed = this.humans().filter((seat) => seat.connected);
+      return {
+        code: this.code,
+        stage: this.stage,
+        difficulty: this.difficulty,
+        matchId: this.matchId,
+        handNumber: this.game ? this.game.handNumber : 0,
+        hostSeat: host ? host.seat : null,
+        seats: this.seats.map((seat) => ({
+          seat: seat.seat,
+          name: seat.kind ? seat.name : "",
+          kind: seat.kind,
+          avatar: seat.avatar,
+          status: this.seatStatus(seat),
+          cards: this.game && seat.kind ? this.game.players[seat.seat].hand.length : 0,
+          place: this.game && seat.kind ? this.game.players[seat.seat].finishPlace : null,
+        })),
+        waiting: this.waiting.map((entry) => ({ name: entry.name, connected: entry.connected })),
+        ready: {
+          seats: this.seats.filter((seat) => seat.kind === "human" && this.ready.has(seat.id)).map((seat) => seat.seat),
+          needed: needed.length,
+          done: needed.filter((seat) => this.ready.has(seat.id)).length,
+          secondsLeft: Math.max(0, Math.ceil((READY_TIMEOUT - (this.now() - this.stageAt)) / 1000)),
+        },
+        started: this.stage !== "lobby",
+      };
+    }
+
+    /**
+     * 把牌局数据转成“以这个玩家为南家”的样子：座位重新编号，
+     * 别人手里的牌只给张数（本局结束时才亮出来），记录只留最近的几条。
+     */
+    gameView(viewer) {
+      const shift = viewer;
+      const rel = (seat) => (seat == null ? seat : (seat - shift + 4) % 4);
+      const data = this.game.toJSON();
+      const reveal = data.phase === "roundEnd" || data.phase === "matchEnd";
+      const flip = shift % 2 === 1;
+      data.players = [0, 1, 2, 3].map((index) => {
+        const source = data.players[(shift + index) % 4];
+        const hand = index === 0 || reveal ? source.hand : [];
+        return {
+          seat: index,
+          name: source.name,
+          seatName: E.seatName(index),
+          team: index % 2,
+          isHuman: index === 0,
+          controllerSlot: null,
+          hand,
+          handCount: source.hand.length,
+          finishPlace: source.finishPlace,
+          finishOrder: source.finishOrder,
+          passed: source.passed,
+          lastPassSeq: source.lastPassSeq,
+        };
+      });
+      data.options = { ...(data.options || {}), humanSeats: [0], controllerSlots: {} };
+      data.turn = rel(data.turn);
+      if (flip) {
+        data.teamLevels = swapPair(data.teamLevels);
+        data.teamLevelsBefore = swapPair(data.teamLevelsBefore);
+        data.activeTeam = flipTeam(data.activeTeam);
+        data.matchWinner = flipTeam(data.matchWinner);
+      }
+      if (data.trick) {
+        const trick = { ...data.trick };
+        trick.lastPlayer = rel(trick.lastPlayer);
+        trick.previousPlayer = rel(trick.previousPlayer);
+        trick.leader = rel(trick.leader);
+        trick.passesBy = (trick.passesBy || []).map(rel);
+        const bySeat = {};
+        for (const key of Object.keys(trick.playsBySeat || {})) bySeat[rel(Number(key))] = trick.playsBySeat[key];
+        trick.playsBySeat = bySeat;
+        data.trick = trick;
+      }
+      data.finishOrder = (data.finishOrder || []).map(rel);
+      delete data.lastAction; // 上一局最后一手牌的记录，界面用不到
+      for (const key of ["roundResult", "lastRoundResult", "pendingPreviousResult"]) {
+        if (data[key]) data[key] = rotateResult(flip ? flipResult(data[key]) : data[key], shift);
+      }
+      if (data.tribute) {
+        const tribute = { ...data.tribute };
+        const fixMove = (item) =>
+          item ? { ...item, from: rel(item.from), to: rel(item.to) } : item;
+        const fixPending = (item) =>
+          item ? { ...item, recipient: rel(item.recipient), payer: rel(item.payer) } : item;
+        if (Array.isArray(tribute.entries)) tribute.entries = tribute.entries.map(fixMove);
+        if (Array.isArray(tribute.logs)) {
+          // 进贡的牌是明牌，谁都看得到；还贡的牌只有当事人看得到，给别人发一张背面
+          tribute.logs = tribute.logs.map((line) =>
+            line && line.kind === "return" && line.card && line.from !== shift && line.to !== shift
+              ? fixMove({ ...line, card: { ...HIDDEN_CARD } })
+              : fixMove(line)
+          );
+        }
+        if (tribute.pendingReturn) tribute.pendingReturn = fixPending(tribute.pendingReturn);
+        if (Array.isArray(tribute.pendingReturns)) tribute.pendingReturns = tribute.pendingReturns.map(fixPending);
+        tribute.leader = rel(tribute.leader);
+        data.tribute = tribute;
+      }
+      data.log = slimLog(data.log).map((entry) => (Number.isInteger(entry.seat) ? { ...entry, seat: rel(entry.seat) } : entry));
+      return data;
+    }
+
+    /** 玩家 id 能看到的一切。不认识的 id 返回 null。 */
+    view(id) {
+      const seat = this.seatOf(id);
+      const me = seat || this.waitingOf(id);
+      if (!me) return null;
+      const view = {
+        version: this.version,
+        code: this.code,
+        me: {
+          id: me.id,
+          seat: seat ? seat.seat : null,
+          name: me.name,
+          avatar: me.avatar,
+          isHost: this.isHost(me.id),
+          auto: me.auto,
+        },
+        room: this.roomView(),
+      };
+      if (seat && this.game && this.stage !== "lobby") {
+        view.game = this.gameView(seat.seat);
+        view.players = [0, 1, 2, 3].map((index) => {
+          const source = this.seats[(seat.seat + index) % 4];
+          return {
+            seat: index,
+            name: source.name,
+            avatar: source.avatar,
+            kind: source.kind,
+            status: this.seatStatus(source),
+            isHost: this.isHost(source.id),
+          };
+        });
+      }
+      return view;
+    }
+  }
+
+  return { Table, roomCode, cleanName, DEAD_MS, READY_TIMEOUT };
+});

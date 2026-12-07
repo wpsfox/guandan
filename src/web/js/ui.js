@@ -8,6 +8,7 @@
   const AI = window.GDAI;
   const HAND = window.GDHand;
   const HINT = window.GDHint;
+  const NET = window.GDNet; // 联机连接层；老页面里没有它时只是不能联机
   if (!E || !AI || !HAND || !HINT) {
     document.body.innerHTML =
       '<p style="color:#fff;padding:40px;font:16px sans-serif">游戏引擎加载失败。</p>';
@@ -40,6 +41,7 @@
     avatar: 0,
     voice: true,
     voiceVolume: 0.9,
+    onlineName: "", // 联机时用的名字
   };
   const SPEED_LABELS = { slow: "慢", normal: "标准", fast: "快" };
   // 理牌方式：智能（按组合分组）、按点数、按花色。顶栏按钮和 S 键按这个顺序轮换。
@@ -347,7 +349,8 @@
       if (seat === 0) return "你";
       return `玩家 ${humanIndex(seat) + 1}`;
     }
-    return seatName(seat);
+    const info = Online.view && Online.view.players ? Online.view.players[seat] : null;
+    return info ? info.name : seatName(seat);
   }
 
   function playerLabel(seat) {
@@ -548,9 +551,33 @@
   ];
   const Voice = {
     clips: new Map(), // key → { list: [audio], next, missing }
+    unlocked: false, // 已经有过一次“点按解锁”了（手机上不点一下就不出声）
+    needsUnlock: false, // 解锁之后又新建了语音，下次点按时再解一次
+    /** 在用户的点按里调用：每段语音悄悄放一下再停，之后程序就能随时放了。 */
+    unlock() {
+      this.unlocked = true;
+      if (!this.needsUnlock && this.unlockedOnce) return;
+      this.unlockedOnce = true;
+      this.needsUnlock = false;
+      this.clips.forEach((clip) => {
+        clip.list.forEach((audio) => {
+          // 静音放一下、马上停：要等真正开始放了再恢复声音，不然会“哔”一声
+          audio.muted = true;
+          const playing = audio.play();
+          const restore = () => {
+            audio.pause();
+            audio.currentTime = 0;
+            audio.muted = false;
+          };
+          if (playing && typeof playing.then === "function") playing.then(restore, () => (audio.muted = false));
+          else restore();
+        });
+      });
+    },
     clip(key) {
       let clip = this.clips.get(key);
       if (clip) return clip;
+      this.needsUnlock = this.unlocked;
       clip = { list: [], next: 0, missing: false };
       this.clips.set(key, clip);
       for (let i = 1; i <= VOICE_TAKES; i++) {
@@ -922,7 +949,7 @@
   }
 
   function saveGame() {
-    if (!state.game) return;
+    if (!state.game || Online.inGame) return; // 联机时牌局存在服务器上，本地不存
     const game = state.game;
     if (game.phase === "matchEnd") {
       clearSavedGame();
@@ -1144,6 +1171,7 @@
     state.screen = screen;
     $("#screen-home").classList.toggle("is-active", screen === "home");
     $("#screen-game").classList.toggle("is-active", screen === "game");
+    $("#screen-lobby")?.classList.toggle("is-active", screen === "lobby");
     if (screen === "game") {
       requestAnimationFrame(() => {
         layoutHand();
@@ -1446,7 +1474,10 @@
             <span class="avatar-face"></span>
             <span class="turn-crown" hidden>${CROWN_SVG}</span>
           </div>
-          <span class="card-count"><b>0</b><small>张</small></span>
+          <div class="seat-info">
+            <span class="card-count"><b>0</b><small>张</small></span>
+            <span class="seat-name" hidden></span>
+          </div>
         </div>
         <span class="finish-ribbon" hidden></span>
         <span class="pass-bubble">不出</span>
@@ -1485,6 +1516,17 @@
     }
     const count = $(".card-count b", host);
     if (count) count.textContent = String(player.hand.length);
+    // 联机时写名字；掉线、托管中名字变红
+    const info = Online.inGame && Online.view && Online.view.players ? Online.view.players[seat] : null;
+    const nameEl = $(".seat-name", host);
+    if (nameEl) {
+      nameEl.hidden = !info;
+      nameEl.textContent = info ? (seat === 0 ? "你" : info.name) : "";
+      const away = !!info && info.status === "offline";
+      const auto = !!info && info.status === "auto";
+      nameEl.classList.toggle("is-away", away || auto);
+      if (info && (away || auto)) nameEl.textContent = `${seat === 0 ? "你" : info.name} · ${away ? "掉线" : "托管"}`;
+    }
 
     // 皇冠：桌上有牌，戴在这手牌的主人头上；桌上没牌，戴在有出牌权的人头上
     const crown = $(".turn-crown", host);
@@ -1943,7 +1985,8 @@
       game.turn === state.viewSeat &&
       game.players[state.viewSeat] &&
       game.players[state.viewSeat].isHuman &&
-      !state.paused
+      !state.paused &&
+      !(Online.inGame && Online.view && Online.view.me.auto) // 托管中由电脑替我出牌
     );
   }
 
@@ -2103,6 +2146,7 @@
     }
     announceMove(result);
     haptic(result.play.bomb);
+    if (Online.inGame) Online.send({ type: "play", cards: cards.map((card) => card.id) }, result.play.seq);
     state.selected.clear();
     state.hintIds.clear();
     state.focusIndex = 0;
@@ -2126,6 +2170,7 @@
       return;
     }
     announcePass();
+    if (Online.inGame) Online.send({ type: "pass" }, state.game.actionSeq);
     state.selected.clear();
     state.hintIds.clear();
     afterMove();
@@ -2186,6 +2231,7 @@
       state.selected.clear();
       state.hintIds.clear();
       announcePass();
+      if (Online.inGame) Online.send({ type: "pass" }, g.actionSeq);
       toast("没有能压过桌面的牌，已自动不出");
       afterMove();
     }, 980);
@@ -2212,6 +2258,7 @@
     state.aiTimer = null;
     const game = state.game;
     if (!game || state.screen !== "game") return;
+    if (Online.inGame) return; // 联机时电脑和别人的出牌由服务器安排，这里只等新数据
     if (game.phase === "roundEnd") {
       queueRoundResult();
       return;
@@ -2388,6 +2435,7 @@
     state.tributeSelection = null;
     $("#tribute-overlay").hidden = true;
     state.paused = false;
+    if (Online.inGame) Online.send({ type: "return", card: result.card.id }, state.game.actionSeq);
     saveGame();
     if (game.phase === "tribute" && game.tribute && game.tribute.pendingReturn) {
       showTribute();
@@ -2791,6 +2839,7 @@
     }
     const btn = $("#result-continue-btn");
     if (btn) btn.textContent = "继续下一局";
+    syncReadyButtons();
     Sound.levelUp();
     applyUiFocus();
   }
@@ -2798,6 +2847,10 @@
   function continueAfterResult() {
     const game = state.game;
     if (!game) return;
+    if (Online.inGame) {
+      onlineReady();
+      return;
+    }
     $("#settlement-overlay").hidden = true;
     state.paused = false;
     state.selected.clear();
@@ -2830,7 +2883,7 @@
     const game = state.game;
     if (!game || !game.roundResult) return;
     state.paused = true;
-    clearSavedGame();
+    if (!Online.inGame) clearSavedGame(); // 联机时别把单机的存档删了
     const result = game.roundResult;
     const overlay = $("#match-overlay");
     if (!overlay) return;
@@ -2863,6 +2916,10 @@
   }
 
   function restartMatch() {
+    if (Online.inGame) {
+      onlineReady();
+      return;
+    }
     $("#match-overlay").hidden = true;
     $("#settlement-overlay").hidden = true;
     $("#menu-overlay").hidden = true;
@@ -2871,13 +2928,15 @@
   }
 
   function goHome() {
+    const wasOnline = Online.inGame;
+    if (Online.inGame || Online.net) onlineLeave();
     clearTimeout(state.aiTimer);
     clearTimeout(state.resultTimer);
     clearTimeout(state.autoPassTimer);
     state.autoPassToken++;
     state.aiToken++;
     state.aiPending = false;
-    if (state.game) saveGame();
+    if (state.game && !wasOnline) saveGame();
     state.paused = false;
     state.game = null;
     state.selected.clear();
@@ -2899,8 +2958,19 @@
     overlay.hidden = false;
     const diff = $("#menu-difficulty");
     if (diff) diff.textContent = DIFFICULTY_NAMES[state.difficulty] || state.difficulty;
+    const online = Online.inGame;
     const mode = $("#menu-mode");
-    if (mode) mode.textContent = "单人 vs 电脑";
+    if (mode) {
+      mode.textContent = online
+        ? `联机对局 · 电脑${DIFFICULTY_NAMES[Online.view.room.difficulty] || "标准"}`
+        : "单人 vs 电脑";
+    }
+    $("#menu-restart-btn")?.toggleAttribute("hidden", online);
+    $("#menu-auto-btn")?.toggleAttribute("hidden", !online);
+    const autoState = $("#menu-auto-state");
+    if (autoState) autoState.textContent = online && Online.view.me.auto ? "开" : "关";
+    const homeNote = $("#menu-home-btn small");
+    if (homeNote) homeNote.textContent = online ? "这一局由电脑替你打" : "可随时继续";
     applyUiFocus();
   }
 
@@ -4617,6 +4687,9 @@
         updateControllers(data.controllers || []);
       } else if (data.type === "action") {
         handleControllerAction(data.index, data.action);
+      } else if (data.type === "server") {
+        // App 外壳回话：内置服务器开好了（或者没开成）
+        if (Online.serverWaiter) Online.serverWaiter(data);
       }
     },
     setControllers(controllers) {
@@ -4745,6 +4818,8 @@
   /* ============================ 键盘 ============================ */
 
   function onKeyDown(event) {
+    // 在输入框里打字时，不响应快捷键
+    if (event.target && /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName)) return;
     const key = event.key;
     if (key !== "Control" && key !== "Shift" && key !== "Alt" && key !== "Meta") {
       setInputMode("keyboard");
@@ -5118,6 +5193,17 @@
       });
     });
     $("#menu-home-btn")?.addEventListener("click", () => {
+      if (Online.inGame) {
+        $("#menu-overlay").hidden = true;
+        requestConfirm({
+          title: "离开牌桌？",
+          message: "离开以后，这一场由电脑替你打。想回来的时候重新进这个房间就行。",
+          confirmText: "离开",
+          danger: true,
+          onConfirm: () => goHome(),
+        });
+        return;
+      }
       saveGame();
       goHome();
       const info = state.resumeInfo;
@@ -5272,6 +5358,607 @@
   }
 
   // 轻量调试入口：便于自动化测试还贡、结算等低频流程。
+  /* ============================ 联机 ============================ */
+  // 联机时牌局在服务器上（table.js），这里只做三件事：
+  // 把自己的操作发出去；把服务器推来的数据画到牌桌上；在大厅里入座、开局。
+  // 不管坐在哪个位置，都把自己当成“南家”，牌桌的代码因此不用改。
+
+  const Online = {
+    net: null, // 连接
+    base: "",
+    view: null, // 最近一次收到的数据
+    roomInfo: null, // 还没入座时拿到的房间公开信息
+    inGame: false, // 已经坐在牌桌里，服务器在发牌局数据
+    lastSeq: 0, // 已经播过声音的出牌序号
+    readyAt: 0, // 准备好以后，等到什么时候自动开始
+    readyTimer: null,
+    server: null, // App 内置服务器的信息
+    serverWaiter: null,
+    joinAvatar: 0,
+    joining: false,
+
+    /**
+     * 把自己的操作发给服务器。seq 是这一步在牌局里的序号：
+     * 服务器把同一步回传过来时，就不再播一遍声音。
+     */
+    send(action, seq) {
+      const net = this.net;
+      if (!net) return;
+      if (Number.isInteger(seq)) this.lastSeq = Math.max(Number.isFinite(this.lastSeq) ? this.lastSeq : 0, seq);
+      net.act(action).then((result) => {
+        if (result.ok || this.net !== net) return;
+        toast(result.error || "服务器没有接受这个操作", true);
+        net.refresh(); // 以服务器为准，重新拿一次数据
+      });
+    },
+  };
+
+  function hasNativeShell() {
+    return !!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.guandan);
+  }
+
+  /** 请 App 外壳把内置服务器开起来，等它回话。 */
+  function requestNativeServer() {
+    return new Promise((resolve) => {
+      const settle = (info) => {
+        Online.serverWaiter = null;
+        clearTimeout(timer);
+        resolve(info && info.ok ? info : { ok: false, error: (info && info.error) || "内置服务器没有回应" });
+      };
+      const timer = setTimeout(() => settle({ ok: false, error: "内置服务器启动超时" }), 15000);
+      Online.serverWaiter = settle;
+      if (!postNative({ type: "server-start" })) settle({ ok: false, error: "没有 App 外壳" });
+    });
+  }
+
+  /** 首页点“联机对局”。 */
+  async function openOnline() {
+    if (!NET) {
+      toast("这个版本里没有联机功能", true);
+      return;
+    }
+    closeAllOverlays();
+    closeTutorial(true);
+    if (hasNativeShell()) {
+      Online.server = null;
+      showScreen("lobby");
+      Online.roomInfo = null;
+      Online.view = null;
+      renderLobby(null);
+      const info = await requestNativeServer();
+      if (!info.ok) {
+        toast(info.error, true);
+        openJoinDialog();
+        return;
+      }
+      Online.server = info;
+      startOnline(`http://127.0.0.1:${info.port}`);
+      return;
+    }
+    if (/^https?:$/.test(window.location.protocol)) {
+      // 这个网页就是服务器发出来的：网址本身就是房间
+      startOnline(window.location.origin);
+      return;
+    }
+    openJoinDialog();
+  }
+
+  function openJoinDialog() {
+    const overlay = $("#join-overlay");
+    if (!overlay) return;
+    const input = $("#join-url");
+    try {
+      input.value = window.localStorage.getItem("guandan.online.url") || "";
+    } catch (e) {
+      input.value = "";
+    }
+    overlay.hidden = false;
+    if (state.screen === "game" && state.game) state.paused = true;
+    applyUiFocus();
+  }
+
+  function joinFromDialog() {
+    let base = ($("#join-url")?.value || "").trim();
+    if (!base) return;
+    if (!/^https?:\/\//i.test(base)) base = `http://${base}`;
+    let origin;
+    try {
+      origin = new URL(base).origin;
+    } catch (e) {
+      toast("网址格式不对", true);
+      return;
+    }
+    try {
+      window.localStorage.setItem("guandan.online.url", origin);
+    } catch (e) {}
+    $("#join-overlay").hidden = true;
+    syncPauseAfterOverlayClose();
+    startOnline(origin);
+  }
+
+  /** 连到一个房间。上次在这个房间里坐过的话，直接回到座位。 */
+  async function startOnline(base) {
+    if (Online.net) Online.net.stop();
+    Online.base = base;
+    Online.inGame = false;
+    Online.view = null;
+    Online.lastSeq = 0;
+    Online.roomInfo = null;
+    const net = NET.create({ onState: applyOnlineState, onStatus: setOnlineStatus, onLost: onlineLost });
+    net.base = base;
+    Online.net = net;
+    showScreen("lobby");
+    renderLobby(null);
+    const room = await net.room();
+    if (Online.net !== net) return; // 中途换房间了
+    if (!room) {
+      $("#lobby-sub").textContent = "连不上房间";
+      toast("连不上这个房间：请确认网址没错、主机的掼蛋开着", true);
+      return;
+    }
+    Online.roomInfo = room;
+    const saved = net.saved();
+    if (saved && saved.id) {
+      // 上次在这个房间里坐过：直接回去（服务器重开过的话，就当新人重新入座）
+      const result = await net.join({ name: saved.name, avatar: saved.avatar });
+      if (Online.net !== net) return;
+      if (result.ok) {
+        applyOnlineState(result.view);
+        net.start();
+        return;
+      }
+    }
+    renderLobby(null);
+  }
+
+  /** 可以发给家人的网址。 */
+  function shareUrls() {
+    if (Online.server) return (Online.server.addresses || []).map((address) => `http://${address}:${Online.server.port}/`);
+    if (/^https?:$/.test(window.location.protocol)) return [`${window.location.origin}/`];
+    return [];
+  }
+
+  function fallbackCopy(text) {
+    const input = $("#lobby-url");
+    if (!input) return false;
+    const previous = input.value;
+    input.value = text;
+    input.select();
+    let ok = false;
+    try {
+      ok = document.execCommand("copy");
+    } catch (e) {
+      ok = false;
+    }
+    input.value = previous;
+    return ok;
+  }
+
+  async function copyText(text) {
+    if (navigator.clipboard && window.isSecureContext) {
+      try {
+        await navigator.clipboard.writeText(text);
+        return true;
+      } catch (e) {}
+    }
+    return fallbackCopy(text);
+  }
+
+  /* ---------- 大厅 ---------- */
+
+  function lobbyCard(seat, room, me) {
+    const where = ["南家", "东家", "北家", "西家"][seat.seat];
+    if (!seat.kind) {
+      return `<div class="lobby-seat is-empty"><span class="lobby-empty-mark">空</span><small>${where}</small></div>`;
+    }
+    const isMe = !!me && me.seat === seat.seat;
+    let tag = "";
+    if (seat.kind === "bot") tag = "电脑";
+    else if (seat.status === "offline") tag = "掉线";
+    else if (seat.status === "auto") tag = "托管中";
+    else if (room.hostSeat === seat.seat) tag = "房主";
+    const warn = /掉线|托管/.test(tag);
+    let note;
+    if (room.started) note = seat.cards ? `剩 ${seat.cards} 张` : "已出完";
+    else note = where;
+    return `
+      <div class="lobby-seat${isMe ? " is-me" : ""}">
+        ${tag ? `<span class="lobby-tag${warn ? " is-warn" : ""}">${tag}</span>` : ""}
+        <span class="lobby-avatar">${AVATARS[avatarIndexOf(seat.avatar)].svg}</span>
+        <b>${escapeHTML(isMe ? `你 · ${seat.name}` : seat.name)}</b>
+        <small>${escapeHTML(note)}</small>
+      </div>
+    `;
+  }
+
+  function renderLobby(view) {
+    view = view || Online.view;
+    const room = (view && view.room) || Online.roomInfo;
+    const me = view && view.me;
+    const net = Online.net;
+    const codeEl = $("#lobby-code");
+    if (codeEl) codeEl.textContent = room ? room.code : "····";
+    const humans = room ? room.seats.filter((seat) => seat.kind === "human").length : 0;
+    const sub = $("#lobby-sub");
+    if (sub) {
+      if (!room) sub.textContent = "正在连接……";
+      else if (room.stage === "lobby") sub.textContent = `${humans} 个人在房间里`;
+      else if (room.stage === "playing") sub.textContent = `牌局进行中 · 第 ${room.handNumber} 局`;
+      else sub.textContent = "本局结束";
+    }
+
+    const urls = shareUrls();
+    const share = $("#lobby-share");
+    if (share) {
+      share.hidden = !urls.length || (!!room && room.stage !== "lobby");
+      if (urls.length) {
+        $("#lobby-url").value = urls[0];
+        $("#lobby-share-hint").textContent =
+          urls.length > 1 ? "让家人用手机浏览器打开下面任意一个网址：" : "让家人用手机浏览器打开这个网址：";
+      }
+    }
+
+    const seats = $("#lobby-seats");
+    if (seats) {
+      seats.innerHTML = [0, 1, 2, 3]
+        .map((index) => lobbyCard(room ? room.seats[index] : { seat: index, kind: null }, room, me))
+        .join("");
+    }
+    const waiting = $("#lobby-waiting");
+    if (waiting) {
+      const names = (room && room.waiting.map((entry) => entry.name)) || [];
+      const iAmWaiting = !!me && me.seat === null;
+      waiting.hidden = !names.length;
+      if (names.length) {
+        waiting.textContent = iAmWaiting
+          ? "牌局已经开始。下一局发牌的时候，你自动入座。"
+          : `等下一局入座：${names.join("、")}`;
+      }
+    }
+
+    const joined = !!(net && net.id);
+    const join = $("#lobby-join");
+    if (join) join.classList.toggle("is-visible", !joined);
+    if (!joined) {
+      const saved = net && net.saved();
+      const nameInput = $("#lobby-name");
+      if (nameInput && !nameInput.value) nameInput.value = (saved && saved.name) || state.settings.onlineName || "";
+      if (nameInput) nameInput.disabled = Online.joining;
+      syncLobbyAvatars();
+    }
+    const joinBtn = $("#lobby-join-btn");
+    if (joinBtn) {
+      joinBtn.disabled = Online.joining || !room;
+      joinBtn.textContent = Online.joining ? "正在入座……" : "入座";
+    }
+
+    const seated = !!me && me.seat !== null && !!room;
+    const controls = $("#lobby-controls");
+    if (controls) controls.hidden = !seated;
+    if (seated) {
+      const isHost = !!me.isHost;
+      const canAdd = isHost && room.stage === "lobby" && room.seats.some((seat) => !seat.kind);
+      const addBtn = $("#lobby-addbot-btn");
+      if (addBtn) {
+        addBtn.hidden = !isHost || room.stage !== "lobby";
+        addBtn.disabled = !canAdd;
+      }
+      const difficulty = $("#lobby-difficulty");
+      if (difficulty) {
+        difficulty.hidden = !isHost || room.stage !== "lobby";
+        $$("button", difficulty).forEach((button) => button.classList.toggle("is-active", button.dataset.difficulty === room.difficulty));
+      }
+      const startBtn = $("#lobby-start-btn");
+      if (startBtn) {
+        startBtn.hidden = !isHost || room.stage !== "lobby";
+        startBtn.textContent = "开始牌局（空位由电脑补上）";
+      }
+      const waitHost = $("#lobby-wait-host");
+      if (waitHost) {
+        waitHost.hidden = !(!isHost && room.stage === "lobby");
+        waitHost.textContent = "人都到了以后，房主点“开始牌局”。";
+      }
+    }
+    setOnlineStatus(!net || net.connected);
+  }
+
+  function syncLobbyAvatars() {
+    $$("#lobby-avatars button").forEach((button) => {
+      const on = Number(button.dataset.avatar) === Online.joinAvatar;
+      button.classList.toggle("is-active", on);
+      button.setAttribute("aria-checked", on ? "true" : "false");
+    });
+  }
+
+  async function lobbyJoin() {
+    const net = Online.net;
+    if (!net || Online.joining || net.id) return;
+    const name = ($("#lobby-name")?.value || "").trim().slice(0, 8) || "玩家";
+    Online.joining = true;
+    renderLobby(null);
+    const result = await net.join({ name, avatar: Online.joinAvatar, fresh: true });
+    if (Online.net !== net) return;
+    Online.joining = false;
+    if (!result.ok) {
+      renderLobby(null);
+      toast(result.error, true);
+      return;
+    }
+    state.settings.onlineName = name;
+    saveStoredSettings();
+    applyOnlineState(result.view);
+    net.start();
+  }
+
+  function onlineAct(action) {
+    const net = Online.net;
+    if (!net) return Promise.resolve();
+    return net.act(action).then((result) => {
+      if (!result.ok) toast(result.error || "现在不能这样做", true);
+      return result;
+    });
+  }
+
+  function setOnlineStatus(connected) {
+    $("#net-banner")?.toggleAttribute("hidden", connected);
+    $("#lobby-banner")?.toggleAttribute("hidden", connected);
+  }
+
+  /** 离开房间：座位让给别人（牌局已经开始的话，这一场由电脑替打）。 */
+  function onlineLeave() {
+    const net = Online.net;
+    if (net) {
+      if (net.id) net.act({ type: "leave" }).catch(() => {});
+      net.stop();
+    }
+    clearInterval(Online.readyTimer);
+    Online.readyTimer = null;
+    Online.net = null;
+    Online.view = null;
+    Online.roomInfo = null;
+    Online.inGame = false;
+    Online.lastSeq = 0;
+    Online.joining = false;
+    setOnlineStatus(true);
+  }
+
+  /** 服务器说这个座位没了（服务器重开过）。 */
+  function onlineLost() {
+    const wasInGame = Online.inGame;
+    goHome();
+    toast(wasInGame ? "连接断了：房间已经关闭" : "房间已经关闭", true);
+  }
+
+  /* ---------- 服务器推来的数据 ---------- */
+
+  function applyOnlineState(view) {
+    if (!view || !Online.net) return;
+    Online.view = view;
+    if (state.screen === "lobby") renderLobby(view);
+    if (!view.game) {
+      if (Online.inGame) goHome();
+      return;
+    }
+    if (!Online.inGame) {
+      // 第一次坐进牌桌
+      closeAllOverlays();
+      closeTutorial(true);
+      clearTimeout(state.aiTimer);
+      clearTimeout(state.resultTimer);
+      clearTimeout(state.autoPassTimer);
+      state.autoPassToken++;
+      state.aiToken++;
+      state.aiPending = false;
+      state.humanSeats = [0];
+      state.humanCount = 1;
+      state.viewSeat = 0;
+      state.lastHumanSeat = 0;
+      state.beginner = false;
+      state.openHands = false;
+      state.game = null;
+      Online.inGame = true;
+      Online.lastSeq = 0;
+      showScreen("game");
+      Voice.preload();
+    }
+    updateOnlineTable(view);
+  }
+
+  /** 把服务器发来的牌局画出来。只更新变了的部分，动画和单机时一样。 */
+  function updateOnlineTable(view) {
+    const previous = state.game; // 第一次坐进来时是 null
+    const game = E.Game.fromJSON(view.game);
+    // 别人的牌用背面占位，张数要对（算提示、看谁都剩几张都要用）
+    for (let seat = 1; seat < 4; seat++) {
+      const player = game.players[seat];
+      if (player.hand.length !== player.handCount) {
+        player.hand = Array.from({ length: player.handCount }, (_, index) => ({
+          id: `hidden-${seat}-${index}`,
+          suit: "J",
+          rank: 0,
+          deck: 0,
+        }));
+      }
+    }
+    const matchId = view.room.matchId;
+    const sameHand = !!previous && previous.handNumber === game.handNumber && previous.__match === matchId;
+    let added = false;
+    if (sameHand) {
+      // 还是这一局：手里的牌保持原来的顺序，只拿走打出去的。重新理牌会让牌跳来跳去
+      const fresh = new Map(game.players[0].hand.map((card) => [card.id, card]));
+      const order = previous.players[0].hand.filter((card) => fresh.has(card.id));
+      added = order.length !== game.players[0].hand.length;
+      if (!added) game.players[0].hand = order.map((card) => fresh.get(card.id));
+    }
+    Object.defineProperty(game, "__match", { value: matchId, enumerable: false });
+    state.game = game;
+    window.__gd = game;
+    state.lastHandNumber = game.handNumber;
+    if (view.players) {
+      view.players.forEach((info, seat) => {
+        state.avatars[seat] = avatarIndexOf(info.avatar);
+      });
+    }
+    if (!sameHand || added) applySortToHumanHand();
+    else if (state.flushIds.size) pinFlushGroup();
+
+    if (!sameHand) {
+      // 新的一局（或者刚坐进来）：整体重画
+      ["settlement-overlay", "match-overlay", "tribute-overlay", "menu-overlay"].forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) el.hidden = true;
+      });
+      state.paused = false;
+      clearTimeout(state.resultTimer);
+      clearTimeout(state.aiTimer);
+      clearTimeout(state.autoPassTimer);
+      state.autoPassToken++;
+      state.selected.clear();
+      state.hintIds.clear();
+      state.hintKey = "";
+      state.hintCache = null;
+      state.flushIds.clear();
+      state.focusIndex = 0;
+      state.tributeSeen = null;
+      Online.lastSeq = game.actionSeq;
+      renderGame();
+      if (game.phase === "roundEnd") {
+        queueRoundResult();
+      } else {
+        dealAnimation();
+        Sound.deal();
+        beginHand();
+      }
+    } else {
+      // 同一局：别人出的牌补上声音，然后只更新变了的部分
+      announceOnlineMoves(game);
+      syncTable({ animate: true });
+      updateSoundButtons();
+      announceProgress();
+      if (game.phase === "roundEnd") {
+        if (!isOverlayOpen("settlement-overlay") && !isOverlayOpen("match-overlay")) queueRoundResult();
+      } else if (game.phase === "tribute") {
+        showTribute();
+      }
+    }
+    if (view.room.stage === "roundOver" || view.room.stage === "matchOver") {
+      Online.readyAt = Date.now() + view.room.ready.secondsLeft * 1000;
+    }
+    syncReadyButtons();
+  }
+
+  /** 同一局里，服务器新推来的出牌、不出：按顺序补上声音。 */
+  function announceOnlineMoves(game) {
+    const from = Online.lastSeq;
+    Online.lastSeq = game.actionSeq;
+    if (!Number.isFinite(from) || from >= game.actionSeq) return;
+    const entries = (game.log || []).filter((entry) => Number.isInteger(entry.seq) && entry.seq > from);
+    if (entries.length > 8) return; // 一次来了很多条（断线后重新连上）：不补播，免得噼里啪啦
+    for (const entry of entries) {
+      if (entry.kind === "play" && entry.play) announceMove({ ok: true, play: entry.play });
+      else if (entry.kind === "pass") announcePass();
+    }
+  }
+
+  /* ---------- 结算：准备好了就等下一局 ---------- */
+
+  function onlineReady() {
+    const view = Online.view;
+    const net = Online.net;
+    if (!net || !view || !view.room) return;
+    const room = view.room;
+    if (room.ready.seats.includes(view.me.seat)) return;
+    net.act({ type: "ready" }).then((result) => {
+      if (!result.ok && result.error !== "现在不是结算的时候") toast(result.error, true);
+    });
+    // 本地先显示“已准备”，不等服务器回话
+    Online.view = {
+      ...view,
+      room: { ...room, ready: { ...room.ready, seats: [...room.ready.seats, view.me.seat], done: room.ready.done + 1 } },
+    };
+    syncReadyButtons();
+  }
+
+  /** 结算画面上的按钮：“继续下一局 / 再来一场”，点了以后变成“已准备，等其他人”。 */
+  function syncReadyButtons() {
+    const view = Online.view;
+    if (!Online.inGame || !view || !view.room || !state.game) return;
+    const room = view.room;
+    if ((room.stage !== "roundOver" && room.stage !== "matchOver") || state.game.phase !== "roundEnd") {
+      clearInterval(Online.readyTimer);
+      Online.readyTimer = null;
+      return;
+    }
+    const mine = view.me.seat;
+    const ready = room.ready.seats.includes(mine);
+    const left = Math.max(0, Math.ceil((Online.readyAt - Date.now()) / 1000));
+    const waiting = `已准备 · 等其他人（${Math.min(room.ready.done, room.ready.needed)}/${room.ready.needed}） · ${left} 秒后自动开始`;
+    const set = (selector, label) => {
+      const button = $(selector);
+      if (!button) return;
+      button.disabled = ready;
+      button.textContent = ready && room.ready.needed > 1 ? waiting : ready ? "已准备" : label;
+    };
+    set("#result-continue-btn", "继续下一局");
+    set("#match-again-btn", "再来一场");
+    if (!Online.readyTimer && ready && room.ready.needed > 1) {
+      Online.readyTimer = setInterval(syncReadyButtons, 1000);
+    }
+  }
+
+  function bindOnlineEvents() {
+    $("#start-online-btn")?.addEventListener("click", openOnline);
+    $("#lobby-back-btn")?.addEventListener("click", goHome);
+    $("#lobby-leave-btn")?.addEventListener("click", goHome);
+    $("#lobby-join-btn")?.addEventListener("click", lobbyJoin);
+    $("#lobby-name")?.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") lobbyJoin();
+    });
+    $("#lobby-avatars")?.addEventListener("click", (event) => {
+      const option = event.target.closest("button[data-avatar]");
+      if (!option) return;
+      Online.joinAvatar = avatarIndexOf(Number(option.dataset.avatar));
+      syncLobbyAvatars();
+    });
+    $("#lobby-copy-btn")?.addEventListener("click", async () => {
+      const ok = await copyText($("#lobby-url").value);
+      toast(ok ? "网址已复制，发给家人就行" : "复制没成功，请照着抄一下网址");
+    });
+    $("#lobby-addbot-btn")?.addEventListener("click", () => onlineAct({ type: "addBot" }));
+    $("#lobby-start-btn")?.addEventListener("click", () => onlineAct({ type: "start" }));
+    $("#lobby-difficulty")?.addEventListener("click", (event) => {
+      const button = event.target.closest("button[data-difficulty]");
+      if (button) onlineAct({ type: "config", difficulty: button.dataset.difficulty });
+    });
+    $("#menu-auto-btn")?.addEventListener("click", () => {
+      const on = !(Online.view && Online.view.me.auto);
+      onlineAct({ type: "auto", value: on }).then((result) => {
+        if (result && result.ok) toast(on ? "已托管：电脑替你打。想自己打，再到菜单里关掉" : "已取消托管");
+      });
+      closeMenu();
+    });
+    $("#join-cancel-btn")?.addEventListener("click", () => {
+      $("#join-overlay").hidden = true;
+      syncPauseAfterOverlayClose();
+      applyUiFocus();
+    });
+    $("#join-ok-btn")?.addEventListener("click", joinFromDialog);
+    $("#join-url")?.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") joinFromDialog();
+    });
+    // 大厅里的头像选择
+    const picker = $("#lobby-avatars");
+    if (picker && !picker.children.length) {
+      picker.innerHTML = AVATARS.map(
+        (avatar, index) =>
+          `<button class="avatar-option" type="button" role="radio" data-avatar="${index}" title="${escapeHTML(
+            avatar.name
+          )}" aria-label="${escapeHTML(avatar.name)}">${avatar.svg}</button>`
+      ).join("");
+    }
+    Online.joinAvatar = avatarIndexOf(state.settings.avatar);
+  }
+
   window.__gdDebug = {
     refresh() {
       if (!state.game) return false;
@@ -5300,6 +5987,27 @@
     },
     hint() {
       return state.game ? HINT.advise(state.game, state.viewSeat) : null;
+    },
+    // 联机（自动化测试用）
+    online: {
+      join(base, name, avatar) {
+        state.settings.onlineName = name;
+        Online.joinAvatar = avatarIndexOf(avatar == null ? 0 : avatar);
+        $("#join-overlay").hidden = true;
+        return startOnline(base).then(() => lobbyJoin());
+      },
+      status() {
+        return {
+          inGame: Online.inGame,
+          connected: !!(Online.net && Online.net.connected),
+          seat: Online.view && Online.view.me ? Online.view.me.seat : null,
+          stage: Online.view && Online.view.room ? Online.view.room.stage : null,
+          screen: state.screen,
+        };
+      },
+      act(action) {
+        return onlineAct(action);
+      },
     },
     voiceStatus() {
       return Array.from(Voice.clips.entries()).map(([key, clip]) => ({
@@ -5359,7 +6067,22 @@
     window.addEventListener("beforeunload", persistGame);
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "hidden") persistGame();
+      // 手机锁屏、切到别的 App 再回来：连接可能被系统掐了，马上要一次最新数据
+      if (document.visibilityState === "visible" && Online.net) Online.net.refresh();
     });
+    window.addEventListener("pagehide", () => {
+      if (Online.net) Online.net.bye();
+    });
+    // 手机和浏览器要先有一次点按才让出声：第一次点按时把所有语音都“解锁”
+    document.addEventListener(
+      "pointerdown",
+      () => {
+        if (state.sound && state.settings.voice) Voice.unlock();
+      },
+      true
+    );
+    bindOnlineEvents();
+    Voice.preload();
     if (window.location.protocol === "file:") {
       console.log("掼蛋 · 本地版已启动");
     }

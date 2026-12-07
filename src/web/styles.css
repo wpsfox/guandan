@@ -3154,3 +3154,219 @@ body.font-large .setting-copy span { font-size: 11px; }
 
 /* 智能理牌：每组的第一张左边有一道柔和的阴影，组和组之间分得清 */
 .big-hand .playing-card.is-group-start { filter: drop-shadow(-8px 0 7px rgba(0, 0, 0, 0.55)); }
+
+/* ============================ 联机 ============================ */
+/* 首页第三张卡片“联机对局”：横跨一整行，比上面两张矮 */
+.start-choices.has-online { max-width: 760px; }
+.choice-card.choice-online {
+  grid-column: 1 / -1;
+  min-height: 84px;
+  padding: 14px 58px 14px 22px;
+  background: linear-gradient(140deg, rgba(27, 122, 90, 0.28), rgba(4, 31, 23, 0.82));
+  border-color: rgba(216, 181, 109, 0.3);
+}
+.choice-online .choice-kicker { margin-bottom: 4px; }
+.choice-online .choice-title { font-size: clamp(18px, 1.4vw, 22px); }
+.choice-online .choice-desc { margin-top: 5px; }
+.choice-online .choice-arrow { top: 50%; bottom: auto; translate: 0 -50%; }
+
+/* 连接中断的提示条 */
+.net-banner {
+  position: absolute;
+  z-index: 90;
+  left: 50%;
+  top: 58px;
+  translate: -50% 0;
+  padding: 7px 16px;
+  border-radius: 999px;
+  border: 1px solid rgba(224, 141, 141, 0.5);
+  background: rgba(60, 20, 20, 0.92);
+  color: #ffd3cd;
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+  animation: netPulse 1.4s ease-in-out infinite;
+}
+.net-banner[hidden] { display: none; }
+@keyframes netPulse { 50% { opacity: 0.6; } }
+
+/* 联机大厅 */
+.lobby-screen {
+  flex-direction: column;
+  background:
+    radial-gradient(ellipse 74% 60% at 50% 48%, rgba(15, 82, 62, 0.6), transparent 72%),
+    radial-gradient(ellipse 120% 78% at 50% 110%, rgba(16, 69, 53, 0.4), transparent 62%),
+    linear-gradient(180deg, #041d16 0%, #05261c 48%, #031812 100%);
+}
+.lobby-top {
+  flex: 0 0 auto;
+  height: 84px;
+  padding: 22px clamp(16px, 4vw, 44px) 0;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.lobby-heading { flex: 1 1 auto; text-align: center; min-width: 0; }
+.lobby-heading b {
+  display: block;
+  font-family: var(--font-display);
+  font-size: 20px;
+  letter-spacing: 0.06em;
+}
+.lobby-code { color: var(--gold-300); letter-spacing: 0.2em; }
+.lobby-heading small {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+}
+.lobby-spacer { flex: 0 0 74px; } /* 和左边的“返回”一样宽，标题才居中 */
+.lobby-main {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  padding: 8px 16px calc(18px + env(safe-area-inset-bottom));
+}
+.lobby-main .net-banner { top: 4px; }
+.lobby-kicker { margin: 0; font-size: 12px; letter-spacing: 0.24em; color: var(--gold-400); text-align: center; }
+.lobby-hint { margin: 6px 0 0; text-align: center; color: var(--muted); font-size: 12px; line-height: 1.7; }
+.lobby-share {
+  width: min(560px, 100%);
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px dashed var(--line-strong);
+  background: rgba(4, 32, 24, 0.5);
+}
+.lobby-share[hidden] { display: none; }
+.lobby-url-row { display: flex; gap: 8px; margin-top: 10px; }
+.lobby-url {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: rgba(3, 25, 18, 0.8);
+  color: var(--gold-300);
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 16px;
+  text-align: center;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.lobby-seats {
+  width: min(680px, 100%);
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+}
+.lobby-seat {
+  position: relative;
+  min-height: 132px;
+  padding: 16px 6px 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: linear-gradient(150deg, rgba(14, 70, 53, 0.6), rgba(4, 31, 23, 0.8));
+}
+.lobby-seat.is-empty { border-style: dashed; background: rgba(4, 31, 23, 0.36); }
+.lobby-seat.is-me { border-color: rgba(216, 181, 109, 0.62); box-shadow: 0 0 0 1px rgba(216, 181, 109, 0.18) inset; }
+.lobby-avatar { width: 48px; height: 48px; border-radius: 50%; overflow: hidden; box-shadow: 0 6px 16px rgba(0, 0, 0, 0.3); }
+.lobby-avatar svg { display: block; width: 100%; height: 100%; }
+.lobby-seat b {
+  max-width: 100%;
+  font-size: 14px;
+  letter-spacing: 0.04em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lobby-seat small { font-size: 10px; color: var(--muted); letter-spacing: 0.08em; }
+.lobby-empty-mark { font-family: var(--font-display); font-size: 30px; color: rgba(216, 181, 109, 0.32); }
+.lobby-tag {
+  position: absolute;
+  top: 7px;
+  left: 7px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 9px;
+  letter-spacing: 0.12em;
+  background: rgba(216, 181, 109, 0.16);
+  color: var(--gold-300);
+}
+.lobby-tag.is-warn { background: rgba(224, 141, 141, 0.18); color: #ffb9b0; }
+.lobby-waiting { margin: 0; font-size: 12px; color: var(--muted);; text-align: center; line-height: 1.7; }
+.lobby-waiting[hidden] { display: none; }
+.lobby-join {
+  width: min(420px, 100%);
+  padding: 16px;
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+}
+.lobby-join.is-visible { display: flex; }
+.lobby-field {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted-strong);
+  letter-spacing: 0.06em;
+}
+.text-input {
+  width: 100%;
+  height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: rgba(3, 25, 18, 0.9);
+  color: var(--ivory);
+  font: inherit;
+  font-size: 16px;
+  letter-spacing: 0.04em;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.text-input:focus { outline: none; border-color: var(--gold-400); box-shadow: 0 0 0 3px rgba(216, 181, 109, 0.14); }
+.lobby-controls { width: min(420px, 100%); display: flex; flex-direction: column; gap: 10px; }
+.lobby-controls[hidden] { display: none; }
+.lobby-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.lobby-leave { align-self: center; }
+.join-modal .text-input { margin-top: 16px; }
+
+/* 联机牌桌：头像旁边写名字。掉线、托管时名字变红 */
+.seat-info {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 1px;
+  min-width: 0;
+}
+.seat-name {
+  max-width: 64px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  line-height: 1.3;
+  letter-spacing: 0.02em;
+  color: var(--ivory-dim);
+}
+.seat-name[hidden] { display: none; }
+.seat-name.is-away { color: #ffb9b0; }
+.menu-row[hidden], .table-btn[hidden], .mini-gold-btn[hidden], .segmented[hidden], .link-btn[hidden], .lobby-hint[hidden] { display: none; }

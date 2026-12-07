@@ -2,8 +2,14 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
   <meta name="color-scheme" content="dark" />
+  <!-- 手机上“添加到主屏幕”以后，像 App 一样全屏打开 -->
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="掼蛋" />
+  <meta name="theme-color" content="#031912" />
+  <link rel="apple-touch-icon" href="assets/icon-180.png" />
   <title>掼蛋 · Guandan</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml" />
   <link rel="stylesheet" href="styles.css" />
@@ -54,7 +60,7 @@
             <button class="resume-discard" id="resume-discard-btn" type="button" aria-label="放弃上次存档">放弃</button>
           </div>
 
-          <div class="start-choices">
+          <div class="start-choices has-online">
             <button class="choice-card choice-known" id="start-known-btn" type="button">
               <span class="choice-kicker">直接入座</span>
               <span class="choice-title">我已经会掼蛋</span>
@@ -65,6 +71,12 @@
               <span class="choice-kicker">3 分钟上手</span>
               <span class="choice-title">我不会掼蛋</span>
               <span class="choice-desc">交互式教学 · 边玩边提示</span>
+              <span class="choice-arrow">→</span>
+            </button>
+            <button class="choice-card choice-online" id="start-online-btn" type="button">
+              <span class="choice-kicker">和家人一起</span>
+              <span class="choice-title">联机对局</span>
+              <span class="choice-desc">手机、电脑连进同一个房间 · 最多四人</span>
               <span class="choice-arrow">→</span>
             </button>
           </div>
@@ -123,6 +135,57 @@
       </footer>
     </section>
 
+    <!-- ============================ 联机大厅 ============================ -->
+    <section id="screen-lobby" class="screen lobby-screen" aria-label="联机大厅">
+      <header class="lobby-top">
+        <button class="ghost-btn" id="lobby-back-btn" type="button"><span class="btn-icon">‹</span> 返回</button>
+        <div class="lobby-heading">
+          <b>联机房间 <span class="lobby-code" id="lobby-code">····</span></b>
+          <small id="lobby-sub">正在连接……</small>
+        </div>
+        <span class="lobby-spacer"></span>
+      </header>
+      <main class="lobby-main">
+        <div class="net-banner" id="lobby-banner" hidden>连接中断，正在重连……</div>
+
+        <div class="lobby-share" id="lobby-share" hidden>
+          <p class="lobby-kicker">让家人进来</p>
+          <p class="lobby-hint" id="lobby-share-hint">让家人用手机浏览器打开这个网址：</p>
+          <div class="lobby-url-row">
+            <input class="lobby-url" id="lobby-url" type="text" readonly aria-label="房间网址" />
+            <button class="mini-gold-btn" id="lobby-copy-btn" type="button">复制网址</button>
+          </div>
+        </div>
+
+        <div class="lobby-seats" id="lobby-seats" aria-label="座位"></div>
+        <p class="lobby-waiting" id="lobby-waiting" hidden></p>
+
+        <div class="lobby-join" id="lobby-join">
+          <label class="lobby-field">
+            <span>你的名字</span>
+            <input class="text-input" id="lobby-name" type="text" maxlength="8" placeholder="最多 8 个字" autocomplete="off" />
+          </label>
+          <div class="avatar-picker" id="lobby-avatars" role="radiogroup" aria-label="选择头像"></div>
+          <button class="mini-gold-btn wide" id="lobby-join-btn" type="button">入座</button>
+        </div>
+
+        <div class="lobby-controls" id="lobby-controls" hidden>
+          <div class="lobby-row">
+            <button class="table-btn ghost" id="lobby-addbot-btn" type="button">加一个电脑</button>
+            <div class="segmented" id="lobby-difficulty" role="group" aria-label="电脑难度">
+              <button data-difficulty="easy" type="button">休闲</button>
+              <button data-difficulty="standard" type="button">标准</button>
+              <button data-difficulty="challenge" type="button">挑战</button>
+            </div>
+          </div>
+          <button class="mini-gold-btn wide" id="lobby-start-btn" type="button">开始牌局</button>
+          <p class="lobby-hint" id="lobby-wait-host" hidden>人都齐了以后，房主点“开始牌局”。</p>
+        </div>
+
+        <button class="link-btn lobby-leave" id="lobby-leave-btn" type="button">离开房间</button>
+      </main>
+    </section>
+
     <!-- ============================ 牌桌 ============================ -->
     <section id="screen-game" class="screen game-screen" aria-label="掼蛋牌桌">
       <header class="game-header">
@@ -155,6 +218,8 @@
           <button class="round-btn icon-only" id="game-menu-btn" type="button" aria-label="菜单">⋯</button>
         </div>
       </header>
+
+      <div class="net-banner" id="net-banner" hidden>连接中断，正在重连……</div>
 
       <main class="table-stage" id="table-stage">
         <div class="table-felt">
@@ -323,6 +388,7 @@
           <button class="menu-row" id="menu-rules-btn" type="button"><span>查看规则</span><small>R</small></button>
           <button class="menu-row" id="menu-pair-btn" type="button"><span>连接手柄</span><small>Joy-Con / Pro / 蓝牙手柄</small></button>
           <button class="menu-row" id="menu-help-btn" type="button"><span>操作说明</span><small>键盘 / Joy-Con</small></button>
+          <button class="menu-row" id="menu-auto-btn" type="button" hidden><span>让电脑替我打</span><small id="menu-auto-state">关</small></button>
           <button class="menu-row" id="menu-sound-btn" type="button"><span>声音</span><small id="menu-sound-state">开</small></button>
           <button class="menu-row danger" id="menu-restart-btn" type="button"><span>重新开局</span><small>新的一场</small></button>
           <button class="menu-row danger" id="menu-home-btn" type="button"><span>保存并回首页</span><small>可随时继续</small></button>
@@ -514,6 +580,20 @@
       </div>
     </div>
 
+    <!-- 加入别人的房间：输入网址 -->
+    <div class="overlay join-overlay" id="join-overlay" hidden>
+      <div class="modal join-modal" role="dialog" aria-modal="true" aria-label="加入房间">
+        <p class="eyebrow small">JOIN A ROOM</p>
+        <h2>加入房间</h2>
+        <p class="modal-sub">输入主机屏幕上显示的网址。</p>
+        <input class="text-input" id="join-url" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="http://192.168.1.8:5278" />
+        <div class="confirm-actions">
+          <button class="table-btn ghost" id="join-cancel-btn" type="button">取消</button>
+          <button class="mini-gold-btn" id="join-ok-btn" type="button">连接</button>
+        </div>
+      </div>
+    </div>
+
     <!-- 通用确认 -->
     <div class="overlay confirm-overlay" id="confirm-overlay" hidden>
       <div class="modal confirm-modal" role="dialog" aria-modal="true" aria-label="确认操作">
@@ -543,6 +623,7 @@
   <script src="js/ai.js"></script>
   <script src="js/hand.js"></script>
   <script src="js/hint.js"></script>
+  <script src="js/net.js"></script>
   <script src="js/ui.js"></script>
 </body>
 </html>

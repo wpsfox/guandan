@@ -1,0 +1,129 @@
+/* =========================================================
+   掼蛋 · 房间接口
+   把 Table（牌桌）包成几个固定的接口：入座、操作、取数据。
+   这里没有任何网络代码——Node 服务器和 App 里的内置服务器都只是
+   它的外壳，所以两边的行为完全一样。
+   ========================================================= */
+(function (root, factory) {
+  const hasRequire = typeof require === "function";
+  const api = factory(root.GDTable || (hasRequire ? require("./table.js") : null));
+  if (typeof module === "object" && module.exports) module.exports = api;
+  root.GDHost = api;
+})(typeof globalThis !== "undefined" ? globalThis : this, function (T) {
+  "use strict";
+  if (!T) throw new Error("GDHost requires GDTable");
+
+  function createHost(options = {}) {
+    const table = options.table || new T.Table(options);
+    const ok = (body) => ({ status: 200, body });
+    const fail = (status, error) => ({ status, body: { error } });
+
+    /** 找到这个 id 对应的玩家，并核对 token。 */
+    function auth(id, token) {
+      const me = table.seatOf(id) || table.waitingOf(id);
+      if (!me || me.token !== token) return null;
+      table.touch(id);
+      return me;
+    }
+
+    /** 不用等待的那些接口。path 可以带查询串；body 是已经解析好的对象。 */
+    function handle(method, path, body) {
+      const query = parseQuery(path);
+      const pathname = query.pathname;
+      if (method === "OPTIONS") return ok({});
+      if (pathname === "/api/room" && method === "GET") return ok({ room: table.roomView() });
+      if (pathname === "/api/join" && method === "POST") {
+        const joined = table.join(body || {});
+        if (!joined.ok) return fail(400, joined.error || "进不来");
+        table.touch(joined.id);
+        return ok({ joined, view: table.view(joined.id) });
+      }
+      const source = body && typeof body === "object" ? body : {};
+      const id = query.params.id != null ? query.params.id : source.id;
+      const token = query.params.token != null ? query.params.token : source.token;
+      const me = auth(id, token);
+      if (!me) return fail(403, "seat-lost");
+      if (pathname === "/api/act" && method === "POST") {
+        const result = table.act(id, source.action);
+        return result.ok ? ok({ ok: true, version: table.version }) : fail(409, result.error || "现在不能这样做");
+      }
+      if (pathname === "/api/bye" && method === "POST") {
+        if (table.stage === "lobby") table.leave(id);
+        else {
+          me.lastSeen = 0; // 下一次检查时就按掉线处理
+          table.changed();
+        }
+        return ok({ ok: true });
+      }
+      if (pathname === "/api/state" && method === "GET") {
+        return ok({ version: table.version, view: table.view(id) });
+      }
+      return fail(404, "没有这个接口");
+    }
+
+    /**
+     * 轮询：有新数据就立刻返回 { wait: false, status, body }；
+     * 没有就返回 { wait: true }，由外壳把这个请求先压着，
+     * 等牌桌有变化（用 pollReady 判断）或者压够了时间再用 pollBody 回答。
+     */
+    function poll(query) {
+      const id = query.id;
+      const me = auth(id, query.token);
+      if (!me) return { wait: false, status: 403, body: { error: "seat-lost" } };
+      const since = Number(query.since);
+      if (since < table.version) {
+        return { wait: false, status: 200, body: { version: table.version, view: table.view(id) } };
+      }
+      return { wait: true, id, since };
+    }
+
+    function pollReady(id, since) {
+      return since < table.version;
+    }
+
+    /** 压着的轮询要回答时调用。返回 { status, body }。 */
+    function pollBody(id, since) {
+      const me = table.seatOf(id) || table.waitingOf(id);
+      if (!me) return { status: 403, body: { error: "seat-lost" } };
+      if (!(since < table.version)) return { status: 200, body: { version: since } }; // 只是压够了时间
+      return { status: 200, body: { version: table.version, view: table.view(id) } };
+    }
+
+    return {
+      table,
+      handle,
+      poll,
+      pollReady,
+      pollBody,
+      tick(now = Date.now()) {
+        return table.tick(now);
+      },
+      get version() {
+        return table.version;
+      },
+    };
+  }
+
+  /** 把 "/api/poll?id=p1&token=x" 拆成 { pathname, params }。 */
+  function parseQuery(path) {
+    const text = String(path || "/");
+    const index = text.indexOf("?");
+    const pathname = (index < 0 ? text : text.slice(0, index)).replace(/\/+$/, "") || "/";
+    const params = {};
+    if (index >= 0) {
+      for (const pair of text.slice(index + 1).split("&")) {
+        if (!pair) continue;
+        const eq = pair.indexOf("=");
+        const key = decodeURIComponent(eq < 0 ? pair : pair.slice(0, eq));
+        try {
+          params[key] = eq < 0 ? "" : decodeURIComponent(pair.slice(eq + 1).replace(/\+/g, " "));
+        } catch (e) {
+          params[key] = "";
+        }
+      }
+    }
+    return { pathname, params };
+  }
+
+  return { createHost, parseQuery };
+});
