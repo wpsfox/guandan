@@ -144,6 +144,10 @@
           <small id="lobby-sub">正在连接……</small>
         </div>
         <span class="lobby-spacer"></span>
+        <button class="ghost-btn lobby-fullscreen" id="lobby-fullscreen-btn" type="button" hidden>
+          <svg class="fs-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 2.5H2.5V6M10 2.5h3.5V6M6 13.5H2.5V10M10 13.5h3.5V10"/></svg>
+          <span>全屏</span>
+        </button>
       </header>
       <main class="lobby-main">
         <div class="lobby-share" id="lobby-share" hidden>
@@ -158,29 +162,32 @@
         <div class="lobby-seats" id="lobby-seats" aria-label="座位"></div>
         <p class="lobby-waiting" id="lobby-waiting" hidden></p>
 
-        <div class="lobby-join" id="lobby-join">
-          <label class="lobby-field">
-            <span>你的名字</span>
-            <input class="text-input" id="lobby-name" type="text" maxlength="8" placeholder="最多 8 个字" autocomplete="off" />
-          </label>
-          <div class="avatar-picker" id="lobby-avatars" role="radiogroup" aria-label="选择头像"></div>
-          <button class="mini-gold-btn wide" id="lobby-join-btn" type="button">入座</button>
-        </div>
-
-        <div class="lobby-controls" id="lobby-controls" hidden>
-          <div class="lobby-row">
-            <button class="table-btn ghost" id="lobby-addbot-btn" type="button">加一个电脑</button>
-            <div class="segmented" id="lobby-difficulty" role="group" aria-label="电脑难度">
-              <button data-difficulty="easy" type="button">休闲</button>
-              <button data-difficulty="standard" type="button">标准</button>
-              <button data-difficulty="challenge" type="button">挑战</button>
-            </div>
+        <!-- 右边一栏：没入座时是入座表单，入座以后是开局按钮 -->
+        <div class="lobby-side">
+          <div class="lobby-join" id="lobby-join">
+            <label class="lobby-field">
+              <span>你的名字</span>
+              <input class="text-input" id="lobby-name" type="text" maxlength="8" placeholder="最多 8 个字" autocomplete="off" />
+            </label>
+            <div class="avatar-picker" id="lobby-avatars" role="radiogroup" aria-label="选择头像"></div>
+            <button class="mini-gold-btn wide" id="lobby-join-btn" type="button">入座</button>
           </div>
-          <button class="mini-gold-btn wide" id="lobby-start-btn" type="button">开始牌局</button>
-          <p class="lobby-hint" id="lobby-wait-host" hidden>人都齐了以后，房主点“开始牌局”。</p>
-        </div>
 
-        <button class="link-btn lobby-leave" id="lobby-leave-btn" type="button" hidden>离开房间</button>
+          <div class="lobby-controls" id="lobby-controls" hidden>
+            <div class="lobby-row">
+              <button class="table-btn ghost" id="lobby-addbot-btn" type="button">加一个电脑</button>
+              <div class="segmented" id="lobby-difficulty" role="group" aria-label="电脑难度">
+                <button data-difficulty="easy" type="button">休闲</button>
+                <button data-difficulty="standard" type="button">标准</button>
+                <button data-difficulty="challenge" type="button">挑战</button>
+              </div>
+            </div>
+            <button class="mini-gold-btn wide" id="lobby-start-btn" type="button">开始牌局</button>
+            <p class="lobby-hint" id="lobby-wait-host" hidden>人都齐了以后，房主点“开始牌局”。</p>
+          </div>
+
+          <button class="link-btn lobby-leave" id="lobby-leave-btn" type="button" hidden>离开房间</button>
+        </div>
       </main>
     </section>
 
@@ -387,6 +394,7 @@
           <button class="menu-row" id="menu-pair-btn" type="button"><span>连接手柄</span><small>Joy-Con / Pro / 蓝牙手柄</small></button>
           <button class="menu-row" id="menu-help-btn" type="button"><span>操作说明</span><small>键盘 / Joy-Con</small></button>
           <button class="menu-row" id="menu-auto-btn" type="button" hidden><span>让电脑替我打</span><small id="menu-auto-state">关</small></button>
+          <button class="menu-row" id="menu-fullscreen-btn" type="button" hidden><span id="menu-fullscreen-label">全屏</span><small>没有地址栏</small></button>
           <button class="menu-row" id="menu-sound-btn" type="button"><span>声音</span><small id="menu-sound-state">开</small></button>
           <button class="menu-row danger" id="menu-restart-btn" type="button"><span>重新开局</span><small>新的一场</small></button>
           <button class="menu-row danger" id="menu-home-btn" type="button"><span>保存并回首页</span><small>可随时继续</small></button>
@@ -592,6 +600,41 @@
       </div>
     </div>
 
+    <!-- 手机全屏说明：苹果手机的浏览器不让网页自己全屏，得“添加到主屏幕” -->
+    <div class="overlay install-overlay" id="install-overlay" hidden>
+      <div class="modal install-modal" role="dialog" aria-modal="true" aria-label="全屏说明">
+        <button class="close-btn install-close" id="install-close-x" type="button" aria-label="关闭">✕</button>
+        <p class="eyebrow small">FULL SCREEN</p>
+        <h2 id="install-title">全屏玩，没有地址栏</h2>
+        <p class="modal-sub" id="install-sub"></p>
+        <ol class="install-steps" id="install-steps">
+          <li>
+            <span class="install-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M12 15V3.5M12 3.5 8 7.5M12 3.5l4 4M5 11v8.5h14V11"/></svg>
+            </span>
+            <b>点底部的「分享」</b>
+            <span>方框里带一个向上箭头的按钮</span>
+          </li>
+          <li>
+            <span class="install-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M12 8v8M8 12h8"/></svg>
+            </span>
+            <b>点「添加到主屏幕」</b>
+            <span>列表往下翻能找到</span>
+          </li>
+          <li>
+            <span class="install-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="4"/><path d="M10 8.5l5 3.5-5 3.5z"/></svg>
+            </span>
+            <b>回桌面，点「掼蛋」</b>
+            <span>这样打开就是全屏</span>
+          </li>
+        </ol>
+        <p class="install-note" id="install-note"></p>
+        <button class="mini-gold-btn wide" id="install-ok-btn" type="button">知道了</button>
+      </div>
+    </div>
+
     <!-- 通用确认 -->
     <div class="overlay confirm-overlay" id="confirm-overlay" hidden>
       <div class="modal confirm-modal" role="dialog" aria-modal="true" aria-label="确认操作">
@@ -612,6 +655,13 @@
     <div class="ts-stage" id="tribute-show-stage"></div>
     <div class="ts-captions" id="tribute-show-captions" aria-live="polite"></div>
     <button class="ts-skip" id="tribute-show-skip" type="button">跳过</button>
+  </div>
+
+  <!-- 手机竖着拿的时候提醒横过来：牌桌是按横屏排的 -->
+  <div class="rotate-hint" id="rotate-hint" aria-live="polite">
+    <div class="rotate-phone"></div>
+    <b>把手机横过来</b>
+    <span>牌桌是按横屏排的</span>
   </div>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>

@@ -1172,6 +1172,8 @@
     $("#screen-home").classList.toggle("is-active", screen === "home");
     $("#screen-game").classList.toggle("is-active", screen === "game");
     $("#screen-lobby")?.classList.toggle("is-active", screen === "lobby");
+    // 牌桌只按横屏排：手机竖着拿的时候提醒横过来（见样式表里的 .rotate-hint）
+    document.body.classList.toggle("on-table", screen === "game");
     if (screen === "game") {
       requestAnimationFrame(() => {
         layoutHand();
@@ -1652,7 +1654,8 @@
     if (east && east.children.length) right = Math.min(right, east.getBoundingClientRect().left - 14);
     const available = Math.max(stageWidth * 0.3, Math.min(900, right - left));
     const gap = count > 8 ? 4 : 7;
-    const maxWidth = window.innerWidth <= 640 ? 48 : window.innerHeight <= 700 ? 64 : 84;
+    const maxWidth =
+      window.innerHeight <= 350 ? 46 : window.innerHeight <= 520 ? 54 : window.innerWidth <= 640 ? 48 : window.innerHeight <= 700 ? 64 : 84;
     const width = Math.max(28, Math.min(maxWidth, Math.floor((available - gap * (count - 1)) / count)));
     host.style.setProperty("--trick-card-w", `${width}px`);
     host.style.setProperty("--trick-card-h", `${Math.round(width * 1.42)}px`);
@@ -3665,6 +3668,7 @@
       "history-overlay",
       "wild-overlay",
       "confirm-overlay",
+      "install-overlay",
     ].forEach((id) => {
       const el = document.getElementById(id);
       if (el) el.hidden = true;
@@ -5409,6 +5413,97 @@
     return !!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.guandan);
   }
 
+  /* ---------- 手机全屏 ---------- */
+  // 只有手机、平板才显示“全屏”按键（电脑窗口本来就由用户自己控制）
+  const IS_PHONE = (() => {
+    if (hasNativeShell()) return false;
+    const ua = navigator.userAgent || "";
+    const touch = "ontouchstart" in window || navigator.maxTouchPoints > 0;
+    return touch && /Android|iPhone|iPad|iPod|Mobile/i.test(ua);
+  })();
+
+  /** 已经是“添加到主屏幕”以后的样子：没有浏览器的地址栏。 */
+  function isStandalone() {
+    return (
+      (window.navigator && window.navigator.standalone === true) ||
+      (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches)
+    );
+  }
+
+  function isFullscreen() {
+    return !!(document.fullscreenElement || document.webkitFullscreenElement);
+  }
+
+  /**
+   * 点“全屏”：能全屏的浏览器（安卓）就进全屏并锁成横屏；
+   * 苹果手机不让网页全屏，改教用户“添加到主屏幕”。
+   */
+  async function toggleFullscreen() {
+    const doc = document;
+    if (isFullscreen()) {
+      try {
+        await (doc.exitFullscreen ? doc.exitFullscreen() : doc.webkitExitFullscreen());
+      } catch (e) {}
+      return;
+    }
+    const root = doc.documentElement;
+    const request = root.requestFullscreen || root.webkitRequestFullscreen;
+    if (!request || doc.fullscreenEnabled === false) {
+      openInstallGuide();
+      return;
+    }
+    try {
+      await request.call(root, { navigationUI: "hide" });
+      // 安卓：进了全屏才能锁方向
+      if (window.screen && screen.orientation && typeof screen.orientation.lock === "function") {
+        try {
+          await screen.orientation.lock("landscape");
+        } catch (e) {}
+      }
+    } catch (e) {
+      openInstallGuide();
+    }
+  }
+
+  function syncFullscreenButtons() {
+    const label = $("#menu-fullscreen-label");
+    if (label) label.textContent = isFullscreen() ? "退出全屏" : "全屏";
+  }
+
+  /** 苹果手机（或者不支持全屏的浏览器）：三步图示。 */
+  function openInstallGuide() {
+    const overlay = $("#install-overlay");
+    if (!overlay) return;
+    const ua = navigator.userAgent || "";
+    const iPhone = /iPhone|iPod/i.test(ua);
+    const wechat = /MicroMessenger/i.test(ua);
+    const sub = $("#install-sub");
+    const note = $("#install-note");
+    if (iPhone) {
+      sub.textContent = isStandalone()
+        ? "你已经是全屏模式了：没有地址栏，也没有标签栏。"
+        : "苹果手机不让网页自己全屏。把游戏添加到主屏幕，从桌面打开就没有地址栏和标签栏了。";
+      note.textContent = wechat
+        ? "现在是在微信里打开的：先点右上角「···」，选「在 Safari 中打开」，再做上面三步。"
+        : "画面没有横过来？把手机横着拿。还不转的话，是手机开着「竖排方向锁定」，到控制中心关掉它。";
+    } else {
+      sub.textContent = "这个浏览器不支持网页全屏。换 Chrome 或手机自带的浏览器打开这个网址，再点「全屏」就行。";
+      note.textContent = wechat
+        ? "在微信里：点右上角「···」，选「在浏览器中打开」。"
+        : "也可以点浏览器菜单里的「添加到主屏幕」，从桌面打开。";
+    }
+    overlay.hidden = false;
+    applyUiFocus();
+  }
+
+  function closeInstallGuide() {
+    const overlay = $("#install-overlay");
+    if (!overlay || overlay.hidden) return;
+    overlay.hidden = true;
+    syncPauseAfterOverlayClose();
+    applyUiFocus();
+  }
+
   /** 请 App 外壳把内置服务器开起来，等它回话。 */
   function requestNativeServer() {
     return new Promise((resolve) => {
@@ -5975,6 +6070,21 @@
       });
       closeMenu();
     });
+    // 手机全屏
+    if (IS_PHONE) {
+      document.body.classList.add("is-phone");
+      $("#lobby-fullscreen-btn")?.removeAttribute("hidden");
+      $("#menu-fullscreen-btn")?.removeAttribute("hidden");
+    }
+    $("#lobby-fullscreen-btn")?.addEventListener("click", toggleFullscreen);
+    $("#menu-fullscreen-btn")?.addEventListener("click", () => {
+      closeMenu();
+      toggleFullscreen();
+    });
+    $("#install-ok-btn")?.addEventListener("click", closeInstallGuide);
+    $("#install-close-x")?.addEventListener("click", closeInstallGuide);
+    document.addEventListener("fullscreenchange", syncFullscreenButtons);
+    document.addEventListener("webkitfullscreenchange", syncFullscreenButtons);
     $("#join-cancel-btn")?.addEventListener("click", () => {
       $("#join-overlay").hidden = true;
       syncPauseAfterOverlayClose();
@@ -6065,6 +6175,17 @@
         Online.net.refresh();
         return true;
       },
+    },
+    // 只看结算、整场结束的画面（自动化测试用）：要先打完一局
+    forceSettlement() {
+      if (!state.game) return false;
+      showSettlement();
+      return true;
+    },
+    forceMatchEnd() {
+      if (!state.game) return false;
+      showMatch();
+      return true;
     },
     voiceStatus() {
       return Array.from(Voice.clips.entries()).map(([key, clip]) => ({
