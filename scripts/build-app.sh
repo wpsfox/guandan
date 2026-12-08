@@ -17,12 +17,13 @@ mkdir -p "$BUILD" "$DIST" \
   "$APP/Contents/MacOS" "$APP/Contents/Resources/web" "$ICONSET"
 
 echo "› 编译通用二进制（Apple Silicon + Intel）"
+# main.swift 是窗口和手柄；Server.swift 是内置的联机房间（要用 Network 和 JavaScriptCore）
+SOURCES=("$ROOT/src/mac/main.swift" "$ROOT/src/mac/Server.swift")
+FRAMEWORKS=(-framework AppKit -framework WebKit -framework GameController -framework Network -framework JavaScriptCore)
 swiftc -swift-version 5 -O -target arm64-apple-macos13.0 -sdk "$SDK" \
-  "$ROOT/src/mac/main.swift" -o "$BUILD/Guandan-arm64" \
-  -framework AppKit -framework WebKit -framework GameController
+  "${SOURCES[@]}" -o "$BUILD/Guandan-arm64" "${FRAMEWORKS[@]}"
 swiftc -swift-version 5 -O -target x86_64-apple-macos13.0 -sdk "$SDK" \
-  "$ROOT/src/mac/main.swift" -o "$BUILD/Guandan-x86_64" \
-  -framework AppKit -framework WebKit -framework GameController
+  "${SOURCES[@]}" -o "$BUILD/Guandan-x86_64" "${FRAMEWORKS[@]}"
 lipo -create "$BUILD/Guandan-arm64" "$BUILD/Guandan-x86_64" -output "$APP/Contents/MacOS/Guandan"
 chmod +x "$APP/Contents/MacOS/Guandan"
 

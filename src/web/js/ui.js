@@ -1175,11 +1175,13 @@
     // 牌桌只按横屏排：手机竖着拿的时候提醒横过来（见样式表里的 .rotate-hint）
     document.body.classList.toggle("on-table", screen === "game");
     if (screen === "game") {
+      keepScreenOn();
       requestAnimationFrame(() => {
         layoutHand();
         applyUiFocus();
       });
     } else {
+      letScreenSleep();
       state.uiFocus = null;
       applyUiFocus();
     }
@@ -1524,10 +1526,13 @@
     if (nameEl) {
       nameEl.hidden = !info;
       nameEl.textContent = info ? (seat === 0 ? "你" : info.name) : "";
-      const away = !!info && info.status === "offline";
+      const gone = !!info && (info.status === "offline" || info.status === "away");
       const auto = !!info && info.status === "auto";
-      nameEl.classList.toggle("is-away", away || auto);
-      if (info && (away || auto)) nameEl.textContent = `${seat === 0 ? "你" : info.name} · ${away ? "掉线" : "托管"}`;
+      nameEl.classList.toggle("is-away", gone || auto);
+      if (info && (gone || auto)) {
+        const state = auto ? "托管" : info.status === "away" ? "暂离" : "掉线";
+        nameEl.textContent = `${seat === 0 ? "你" : info.name} · ${state}`;
+      }
     }
 
     // 皇冠：桌上有牌，戴在这手牌的主人头上；桌上没牌，戴在有出牌权的人头上
@@ -2986,7 +2991,63 @@
     if (autoState) autoState.textContent = online && Online.view.me.auto ? "开" : "关";
     const homeNote = $("#menu-home-btn small");
     if (homeNote) homeNote.textContent = online ? "这一局由电脑替你打" : "可随时继续";
+    renderNetInfo();
     applyUiFocus();
+  }
+
+  /** 菜单里那一行“连接情况”：网络好不好、断过几次、最近都发生了什么（掉线了的话照着这里说就行）。 */
+  function renderNetInfo() {
+    const line = $("#menu-net");
+    const detail = $("#menu-net-log");
+    if (!line || !detail) return;
+    const net = Online.net;
+    const shown = Online.inGame && !!net;
+    line.hidden = !shown;
+    detail.hidden = !shown;
+    line.closest(".menu-modal")?.classList.toggle("has-net", shown);
+    if (!shown) return;
+    const shape = net.connected ? "正常" : "正在重连";
+    const speed = net.roundTrip != null ? `，一来一回 ${net.roundTrip} 毫秒` : "";
+    const drops = net.drops + Online.netDrops;
+    const worst = worstDrop();
+    const record = !drops
+      ? "。没有断过"
+      : `。断过 ${drops} 次${worst ? `（${drops > 1 ? "最久一次" : "断了"} ${worst.downFor} 秒，${worst.at}）` : ""}`;
+    line.textContent = `连接：${shape}${speed}${record}`;
+    const history = $("#menu-net-history");
+    if (history) history.textContent = netHistory().join("\n") || "还没有记录。";
+  }
+
+  /** 连接情况的来龙去脉：重新入座之前的那些也留着（掉线多半就发生在那之前）。 */
+  function netHistory() {
+    return (Online.netArchive || []).concat(Online.net ? Online.net.describeLog() : []);
+  }
+
+  /** 这次在线期间断得最久的那一次。 */
+  function worstDrop() {
+    const now = Online.net ? Online.net.worst : null;
+    const old = Online.netWorst;
+    if (!now) return old;
+    if (!old || now.downFor >= old.downFor) return now;
+    return old;
+  }
+
+  /** 要重新入座了：把刚才那条连接的记录留档，菜单里的“连接情况”才是完整的。 */
+  function archiveNet() {
+    const net = Online.net;
+    if (!net) return;
+    const time = new Date().toTimeString().slice(0, 8);
+    Online.netArchive = (Online.netArchive || []).concat(net.describeLog(), [`${time} —— 重新入座 ——`]).slice(-80);
+    Online.netDrops = (Online.netDrops || 0) + net.drops;
+    if (!net.worst && net.dropStartedAt) {
+      // 断了以后一直没接上、就重新入座了：这一次断了多久也要记下来
+      Online.netWorst = {
+        at: new Date(net.dropStartedAt).toTimeString().slice(0, 8),
+        text: "",
+        downFor: Math.round((Date.now() - net.dropStartedAt) / 1000),
+      };
+    }
+    Online.netWorst = worstDrop();
   }
 
   function closeMenu() {
@@ -5063,6 +5124,11 @@
 
     $("#game-rules-btn")?.addEventListener("click", openRules);
     $("#game-menu-btn")?.addEventListener("click", openMenu);
+    // 展开“连接情况明细”时把它滚到眼前（菜单卡片放不下的话，卡片里面可以滚动）
+    $("#menu-net-log")?.addEventListener("toggle", (event) => {
+      if (!event.target.open) return;
+      requestAnimationFrame(() => event.target.scrollIntoView({ block: "nearest", behavior: "smooth" }));
+    });
 
     let handDrag = null;
     const adjustHandDrag = (cardId, shouldSelect) => {
@@ -5392,6 +5458,9 @@
     serverWaiter: null,
     joinAvatar: 0,
     joining: false,
+    netArchive: null, // 重新入座之前的连接记录
+    netDrops: 0, // 重新入座之前断过几次
+    netWorst: null, // 重新入座之前断得最久的那一次
 
     /**
      * 把自己的操作发给服务器。seq 是这一步在牌局里的序号：
@@ -5411,6 +5480,30 @@
 
   function hasNativeShell() {
     return !!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.guandan);
+  }
+
+  /* ---------- 打牌时屏幕别自己关 ---------- */
+  // 手机放下一会儿屏幕就会锁定，页面被系统暂停：自己点不了，别人看到的就是“掉线”。
+  // 牌局进行中请求屏幕常亮。浏览器只认用户自己的点按（苹果手机尤其如此），
+  // 所以每次点按都顺手申请一下；已经常亮就什么都不做。老浏览器不支持，大厅里会提醒去改设置。
+  let wakeLock = null;
+  const CAN_KEEP_AWAKE = !!(navigator.wakeLock && typeof navigator.wakeLock.request === "function");
+  async function keepScreenOn() {
+    if (!CAN_KEEP_AWAKE || document.visibilityState !== "visible") return;
+    if (wakeLock && !wakeLock.released) return;
+    try {
+      const lock = await navigator.wakeLock.request("screen");
+      wakeLock = lock;
+      lock.addEventListener("release", () => {
+        if (wakeLock === lock) wakeLock = null;
+      });
+    } catch (e) {
+      wakeLock = null;
+    }
+  }
+  function letScreenSleep() {
+    if (wakeLock && !wakeLock.released) wakeLock.release().catch(() => {});
+    wakeLock = null;
   }
 
   /* ---------- 手机全屏 ---------- */
@@ -5585,13 +5678,16 @@
 
   /** 连到一个房间。上次在这个房间里坐过的话，直接回到座位。 */
   async function startOnline(base, knownRoom) {
-    if (Online.net) Online.net.stop();
+    if (Online.net) {
+      archiveNet();
+      Online.net.stop();
+    }
     Online.base = base;
     Online.inGame = false;
     Online.view = null;
     Online.lastSeq = 0;
     Online.roomInfo = null;
-    const net = NET.create({ onState: applyOnlineState, onStatus: setOnlineStatus, onLost: onlineLost });
+    const net = NET.create({ onState: applyOnlineState, onStatus: setOnlineStatus, onLost: onlineLost, onMoved: onlineMoved });
     net.base = base;
     Online.net = net;
     showScreen("lobby");
@@ -5666,9 +5762,10 @@
     let tag = "";
     if (seat.kind === "bot") tag = "电脑";
     else if (seat.status === "offline") tag = "掉线";
+    else if (seat.status === "away") tag = "暂离";
     else if (seat.status === "auto") tag = "托管中";
     else if (room.hostSeat === seat.seat) tag = "房主";
-    const warn = /掉线|托管/.test(tag);
+    const warn = /掉线|暂离|托管/.test(tag);
     let note;
     if (room.started) note = seat.cards ? `剩 ${seat.cards} 张` : "已出完";
     else note = where;
@@ -5745,6 +5842,9 @@
       joinBtn.disabled = Online.joining || !room;
       joinBtn.textContent = Online.joining ? "正在入座……" : "入座";
     }
+    // 这个浏览器不支持“屏幕常亮”：提醒一句，不然手机一会儿就锁屏、被当成掉线
+    const wakeHint = $("#lobby-wake-hint");
+    if (wakeHint) wakeHint.hidden = !(IS_PHONE && !CAN_KEEP_AWAKE);
 
     const seated = !!me && me.seat !== null && !!room;
     const controls = $("#lobby-controls");
@@ -5822,8 +5922,8 @@
     }
   }
 
-  /** 离开房间：座位让给别人（牌局已经开始的话，这一场由电脑替打）。 */
-  function onlineLeave() {
+  /** 离开房间：座位让给别人（牌局已经开始的话，这一场由电脑替打）。keepHistory：马上要重新入座的，连接记录留着。 */
+  function onlineLeave(keepHistory = false) {
     const net = Online.net;
     if (net) {
       if (net.id) net.act({ type: "leave" }).catch(() => {});
@@ -5838,21 +5938,60 @@
     Online.lastSeq = 0;
     Online.joining = false;
     setOnlineStatus(true);
+    if (!keepHistory) {
+      Online.netArchive = null;
+      Online.netDrops = 0;
+      Online.netWorst = null;
+    }
   }
 
-  /** 服务器说这个座位没了（服务器重开过，或者座位让了出去）。 */
+  /** 服务器说这个座位没了（服务器重开过，或者座位让了出去）：不把人踢回首页，直接重新入座回大厅。 */
   function onlineLost() {
     const wasInGame = Online.inGame;
     const base = Online.base;
-    if (!wasInGame && base) {
-      // 还在大厅里，没什么可丢的：直接重新入座，不把人踢回首页
-      onlineLeave();
-      toast("座位有了变化，正在重新入座……");
-      startOnline(base);
+    if (!base) {
+      goHome();
       return;
     }
-    goHome();
-    toast(wasInGame ? "连接断了：房间已经关闭" : "房间已经关闭", true);
+    archiveNet();
+    onlineLeave(true);
+    toast(wasInGame ? "房间重开了，正在帮你重新入座……" : "座位有了变化，正在重新入座……");
+    startOnline(base);
+  }
+
+  /**
+   * 原来的网址一直连不上，结果在别的端口上找到了房间（App 重开时原来的端口还没放开）：带着原来的名字过去。
+   * 网页是从服务器上打开的，干脆把整个页面搬到新网址上——不然手机上留着的一直是打不开的旧网址，一刷新就没了。
+   * 新页面打开时看到网址里的 moved，会带着名字自动入座（见 autoEnterRoom）。
+   */
+  function onlineMoved(base) {
+    const saved = Online.net ? Online.net.saved() : null;
+    if (/^https?:$/.test(window.location.protocol)) {
+      try {
+        const name = (saved && saved.name) || state.settings.onlineName || "";
+        const target = new URL(base);
+        target.pathname = "/";
+        target.search = "";
+        target.searchParams.set("moved", "1");
+        target.searchParams.set("name", name);
+        target.searchParams.set("avatar", String(avatarIndexOf(saved ? saved.avatar : Online.joinAvatar)));
+        window.location.replace(target.href);
+        return;
+      } catch (e) {
+        // 网址拼不出来（不该发生）：退回原来的办法，在这里直接连过去
+      }
+    }
+    if (saved) {
+      try {
+        for (const storage of [window.localStorage, window.sessionStorage]) {
+          const all = JSON.parse(storage.getItem(NET.STORE_KEY) || "{}");
+          all[base] = saved;
+          storage.setItem(NET.STORE_KEY, JSON.stringify(all));
+        }
+      } catch (e) {}
+    }
+    toast("服务器换了端口，已经自动找回来");
+    startOnline(base);
   }
 
   /* ---------- 服务器推来的数据 ---------- */
@@ -6153,6 +6292,13 @@
           ready: Online.view && Online.view.room ? Online.view.room.ready : null,
           version: Online.net ? Online.net.version : null,
           screen: state.screen,
+          awake: !!(wakeLock && !wakeLock.released), // 屏幕常亮是不是已经生效
+          drops: Online.net ? Online.net.drops + Online.netDrops : null,
+          roundTrip: Online.net ? Online.net.roundTrip : null,
+          netLog: netHistory(),
+          humans: (Online.view && Online.view.room ? Online.view.room.seats : []).filter((seat) => seat.kind === "human").length,
+          occupied: (Online.view && Online.view.room ? Online.view.room.seats : []).filter((seat) => seat.kind).length,
+          isHost: !!(Online.view && Online.view.me && Online.view.me.isHost),
         };
       },
       act(action) {
@@ -6163,7 +6309,17 @@
         const button = $("#result-continue-btn");
         return button ? { text: button.textContent, disabled: button.disabled } : null;
       },
-      // 模拟手机锁屏（不再收发）和回到前台
+      // 模拟手机锁屏、回到前台（和页面收到 visibilitychange 时做的事完全一样；自动化测试用）
+      hide() {
+        if (Online.inGame && Online.net) Online.net.away();
+        return true;
+      },
+      show() {
+        if (Online.net) Online.net.kick("页面回到前台");
+        keepScreenOn();
+        return true;
+      },
+      // 模拟断网（不再收发）和回到前台
       pause() {
         if (!Online.net) return false;
         Online.net.stop();
@@ -6245,9 +6401,25 @@
     window.addEventListener("pagehide", persistGame);
     window.addEventListener("beforeunload", persistGame);
     document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "hidden") persistGame();
-      // 手机锁屏、切到别的 App 再回来：连接可能被系统掐了，马上要一次最新数据
-      if (document.visibilityState === "visible" && Online.net) Online.net.refresh();
+      if (document.visibilityState === "hidden") {
+        persistGame();
+        // 锁屏、切到别的 App：马上告诉服务器“我暂离了”，别让它干等十几秒才发觉
+        if (Online.inGame && Online.net) Online.net.away();
+        return;
+      }
+      // 回到前台：之前等着的那个请求多半早就没戏了，不等它，马上重新问一次
+      if (Online.net) Online.net.kick("页面回到前台");
+      keepScreenOn();
+    });
+    // 网络恢复了、窗口又拿到焦点了（电脑上切回这个标签页）：马上重试，别等下一轮
+    window.addEventListener("online", () => {
+      if (Online.net) Online.net.kick("网络恢复了");
+    });
+    window.addEventListener("pageshow", (event) => {
+      if (event.persisted && Online.net) Online.net.kick("页面从缓存里回来");
+    });
+    window.addEventListener("focus", () => {
+      if (Online.net && !Online.net.connected) Online.net.kick("窗口拿到焦点");
     });
     window.addEventListener("pagehide", () => {
       if (Online.net) Online.net.bye();
@@ -6257,6 +6429,8 @@
       "pointerdown",
       () => {
         if (state.sound && state.settings.voice) Voice.unlock();
+        // 牌局进行中（或者在房间里等开局）：借这次点按让屏幕保持常亮
+        if (state.screen === "game" || (state.screen === "lobby" && Online.net && Online.net.id)) keepScreenOn();
       },
       true
     );
@@ -6277,9 +6451,27 @@
     const probe = NET.create({});
     probe.base = window.location.origin;
     const room = await probe.room();
+    // 网址上带着 moved：这个页面是从旧端口那边自己搬过来的（服务器换了端口，见 onlineMoved）。带着原来的名字直接入座。
+    let moved = null;
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("moved") === "1") {
+        moved = { name: (params.get("name") || "").slice(0, 8), avatar: avatarIndexOf(Number(params.get("avatar"))) };
+        window.history.replaceState(null, "", window.location.pathname); // 网址收拾干净，刷新时不再当成“搬家”
+      }
+    } catch (e) {}
     // 探测的这一点时间里，用户自己已经点了“联机对局”：那就听他的
     if (!room || Online.net || Online.server || Online.joining) return;
-    openOnline(room);
+    if (!moved || !moved.name) {
+      openOnline(room);
+      return;
+    }
+    state.settings.onlineName = moved.name;
+    Online.joinAvatar = moved.avatar;
+    await startOnline(window.location.origin, room);
+    if (!Online.net) return;
+    toast("服务器换了端口，已经自动找回来");
+    lobbyJoin();
   }
 
   if (document.readyState === "loading") {

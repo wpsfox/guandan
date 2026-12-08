@@ -18,7 +18,7 @@ const WEB_ROOT = path.join(ROOT, "src", "web");
 const H = require(path.join(ROOT, "src", "web", "js", "host.js"));
 
 const DEFAULT_PORT = 5278;
-const POLL_WAIT = 10000; // 轮询最多压多久（毫秒）
+const POLL_WAIT = 8000; // 轮询最多压多久（毫秒）。也就是客户端的“心跳”间隔，和 App 里的内置服务器保持一致
 const MAX_BODY = 32 * 1024;
 const TICK_MS = 250;
 const MIME = {
@@ -137,6 +137,7 @@ function startServer(options = {}) {
           id: url.searchParams.get("id"),
           token: url.searchParams.get("token"),
           since: url.searchParams.get("since"),
+          back: url.searchParams.get("back"),
         });
         if (!result.wait) {
           sendJSON(res, result.status, result.body);
@@ -187,6 +188,12 @@ function startServer(options = {}) {
     }
     serveStatic(pathname, res, webRoot);
   });
+
+  // 空着的连接多留一会儿（Node 默认 5 秒就关）。关得太快，手机下一次发操作时
+  // 可能正好撞上服务器在关这条连接，白白报一次“连接失败”。
+  server.keepAliveTimeout = 65000;
+  server.headersTimeout = 70000;
+  server.on("connection", (socket) => socket.setKeepAlive(true, 10000)); // 对方悄悄没了（走出 Wi-Fi 范围、没电）时好早点发现
 
   server.on("close", () => {
     for (const item of Array.from(pending)) answer(item);
@@ -259,6 +266,12 @@ module.exports = { startServer, serveStatic, lanAddresses, DEFAULT_PORT, MIME };
 
 if (require.main === module) {
   const args = parseArgs(process.argv.slice(2));
+  // 服务器是给一家人开着玩的：万一哪里出了岔子，记下来、接着跑，别让所有人的牌局都断了
+  const survive = (where) => (error) => {
+    console.error(`[${new Date().toLocaleTimeString("zh-CN", { hour12: false })}] ${where}出错（已经接着运行）：`, error && error.stack ? error.stack : error);
+  };
+  process.on("uncaughtException", survive("服务器"));
+  process.on("unhandledRejection", survive("服务器"));
   startServer(args)
     .then((server) => {
       const code = server.host.table.code;

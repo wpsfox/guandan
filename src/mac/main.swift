@@ -240,6 +240,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
     private var pendingControllerSync = false
     private var pendingFrameSave: DispatchWorkItem?
     private let defaults = UserDefaults.standard
+    private let diagnosticsEnabled = ProcessInfo.processInfo.environment["GUANDAN_DIAGNOSTICS"] == "1"
+    // 联机房间：网页说“开”才开，开了一直开到 App 退出（网页刷新、回首页都不关）
+    private var embeddedServer: GDEmbeddedServer?
+    private var serverStarting = false
+    private var hostingActivity: NSObjectProtocol?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         buildMenu()
@@ -259,6 +264,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
 
     func applicationWillTerminate(_ notification: Notification) {
         saveWindowState()
+        if let hostingActivity { ProcessInfo.processInfo.endActivity(hostingActivity) }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -452,6 +458,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         configuration.websiteDataStore = .default()
         let contentController = WKUserContentController()
         contentController.add(self, name: "guandan")
+        if diagnosticsEnabled {
+            // 排查问题时把网页里的 console 输出转到系统的日志里
+            contentController.addUserScript(WKUserScript(
+                source: """
+                (function () {
+                  const send = (level, args) => {
+                    try {
+                      const text = args.map((item) => {
+                        if (typeof item === "string") return item;
+                        try { return JSON.stringify(item); } catch (e) { return String(item); }
+                      }).join(" ");
+                      window.webkit.messageHandlers.guandan.postMessage({ type: "diag-log", level, text });
+                    } catch (e) {}
+                  };
+                  for (const level of ["log", "info", "warn", "error"]) {
+                    const original = console[level];
+                    console[level] = function () {
+                      send(level, Array.from(arguments));
+                      original.apply(console, arguments);
+                    };
+                  }
+                  window.addEventListener("error", (event) => send("error", [String(event.message), String(event.filename) + ":" + String(event.lineno)]));
+                  window.addEventListener("unhandledrejection", (event) => send("error", ["没接住的异步错误", String((event.reason && event.reason.message) || event.reason)]));
+                })();
+                """,
+                injectionTime: .atDocumentStart,
+                forMainFrameOnly: true
+            ))
+        }
         configuration.userContentController = contentController
 
         let contentBounds = window.contentView?.bounds
@@ -628,6 +663,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
                 (2.65, clickScript("#game-rules-btn")),
                 (3.25, "SNAP:/tmp/guandan-solo-rules.png"),
             ]
+        case "online":
+            // 开房间、入座；等三个“手机”（另开的浏览器）坐进来再开局，然后托管，让整桌自己打
+            let status = "window.__gdDebug.online.status()"
+            let probe = "JSON.stringify({ status: \(status), text: (document.querySelector('.screen.is-active')?.innerText || '').replace(/\\s+/g, ' ').slice(0, 160) })"
+            steps = [
+                (0.45, clickScript("#start-online-btn")),
+                (1.80, "(() => { const input = document.querySelector('#lobby-name'); input.value = '老张'; document.querySelector('#lobby-join-btn').click(); })()"),
+                (3.20, "SNAP:/tmp/guandan-online.png"),
+                (3.30, probe),
+                (0, "WHEN \(status).humans === 4 THEN 0.3 document.querySelector('#lobby-start-btn').click();"),
+                (0, "WHEN \(status).stage === 'playing' THEN 2.0 (() => { window.__gdDebug.online.act({ type: 'auto', value: true }); })()"),
+                (0, "WHEN \(status).stage === 'playing' THEN 9.0 SNAP:/tmp/guandan-online-game.png"),
+                (0, "WHEN \(status).stage === 'playing' THEN 9.1 \(probe)"),
+                (0, "WHEN \(status).stage === 'roundOver' || \(status).stage === 'matchOver' THEN 1.0 SNAP:/tmp/guandan-online-result.png"),
+                (0, "WHEN \(status).stage === 'roundOver' || \(status).stage === 'matchOver' THEN 1.1 \(probe)"),
+            ]
         case "tribute":
             steps = [
                 (0.45, clickScript("#start-known-btn")),
@@ -644,15 +695,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
 
         for (delay, step) in steps {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-                guard let self else { return }
-                if step.hasPrefix("SNAP:") {
-                    self.saveDiagnosticSnapshot(String(step.dropFirst(5)))
-                } else {
-                    self.webView.evaluateJavaScript(step) { _, error in
-                        if let error {
-                            NSLog("[Guandan] diag step failed: %@", error.localizedDescription)
-                        }
+                self?.runDiagnosticStep(step)
+            }
+        }
+    }
+
+    private func runDiagnosticStep(_ step: String) {
+        if step.hasPrefix("SNAP:") {
+            saveDiagnosticSnapshot(String(step.dropFirst(5)))
+        } else if step.hasPrefix("WHEN ") {
+            // WHEN <条件> THEN <几秒后> <动作>：每半秒看一次条件，成立后过一会儿再做动作（最多等十分钟：四个人都托管，一局也要好几分钟）
+            let parts = step.dropFirst(5).components(separatedBy: " THEN ")
+            guard parts.count == 2 else { return }
+            let head = parts[1].split(separator: " ", maxSplits: 1).map(String.init)
+            guard head.count == 2, let wait = Double(head[0]) else { return }
+            var tries = 0
+            weak let weakSelf = self
+            func check() {
+                guard let self = weakSelf else { return }
+                tries += 1
+                self.webView.evaluateJavaScript("Boolean(\(parts[0]))") { result, _ in
+                    if (result as? Bool) == true {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { weakSelf?.runDiagnosticStep(head[1]) }
+                    } else if tries < 1200 {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { check() }
+                    } else {
+                        NSLog("[Guandan] diag step 等不下去了：%@", parts[0])
                     }
+                }
+            }
+            check()
+        } else if step.hasPrefix("JSON.stringify") {
+            webView.evaluateJavaScript(step) { result, error in
+                NSLog("[Guandan] diag probe: %@ %@", result as? String ?? "nil", error?.localizedDescription ?? "")
+            }
+        } else {
+            webView.evaluateJavaScript(step) { _, error in
+                if let error {
+                    NSLog("[Guandan] diag step failed: %@", error.localizedDescription)
                 }
             }
         }
@@ -713,7 +793,65 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
             hub.rescan()
         } else if type == "open-bluetooth" {
             openBluetoothSettings()
+        } else if type == "server-start" {
+            startEmbeddedServer()
+        } else if type == "diag-log" {
+            guard diagnosticsEnabled else { return }
+            NSLog("[Guandan] 网页[%@]：%@", body["level"] as? String ?? "?", body["text"] as? String ?? "")
         }
+    }
+
+    /** 网页要开联机房间（首页点“联机对局”）。开好后把端口和网址告诉它。 */
+    private func startEmbeddedServer() {
+        if let info = embeddedServer?.info {
+            replyServerInfo(info)
+            return
+        }
+        guard !serverStarting else { return }
+        guard let webRoot = Bundle.main.resourceURL?.appendingPathComponent("web", isDirectory: true) else {
+            sendBridge(["type": "server", "ok": false, "error": "找不到游戏文件，请重新安装掼蛋"])
+            return
+        }
+        serverStarting = true
+        // 启动要等监听器就绪，最多几秒钟：放到后台去做，窗口不卡
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let server = GDEmbeddedServer(webRoot: webRoot)
+            do {
+                let info = try server.start()
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.serverStarting = false
+                    self.embeddedServer = server
+                    if self.hostingActivity == nil {
+                        // 开着房间的时候别让电脑自己睡了，也别让系统给这个 App “打盹”
+                        // （窗口在后台时定时器会被放慢，牌桌就走得磕磕绊绊），不然手机会连不上、觉得卡
+                        self.hostingActivity = ProcessInfo.processInfo.beginActivity(
+                            options: [.idleSystemSleepDisabled, .userInitiated],
+                            reason: "正在开着掼蛋联机房间"
+                        )
+                    }
+                    NSLog("[Guandan] 联机房间已开：端口 %d，房间号 %@，网址 %@", Int(info.port), info.code, info.urls.joined(separator: " "))
+                    self.replyServerInfo(info)
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    self?.serverStarting = false
+                    NSLog("[Guandan] 联机房间没开成：%@", error.localizedDescription)
+                    self?.sendBridge(["type": "server", "ok": false, "error": error.localizedDescription])
+                }
+            }
+        }
+    }
+
+    private func replyServerInfo(_ info: GDEmbeddedServer.Info) {
+        sendBridge([
+            "type": "server",
+            "ok": true,
+            "port": Int(info.port),
+            "addresses": info.addresses,
+            "urls": info.urls,
+            "code": info.code,
+        ])
     }
 
     private func openBluetoothSettings() {

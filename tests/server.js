@@ -154,6 +154,27 @@ async function main() {
   const malformed = await post("/api/join", "{不是 json");
   check(malformed.status === 400, "格式不对的请求应该回 400");
 
+  /* ---------- 2b. 暂离 ---------- */
+  console.log("暂离……");
+  {
+    const ID = b.json.joined.id;
+    const TOKEN = b.json.joined.token;
+    const SEAT = 1;
+    const AWAY_WAIT = 5700;
+
+  // 暂离：手机锁屏、切到别的 App 时，页面会说一声；过几秒按暂离处理；回到前台后的第一个请求带着 back
+  check((await post("/api/away", { id: ID, token: TOKEN, back: undefined })).status === 200, "可以说一声“我暂离了”");
+  check((await post("/api/away", { id: ID, token: "猜的" })).status === 403, "token 不对不能替别人说暂离");
+  await sleep(AWAY_WAIT);
+  let seatsNow = (await (await get("/api/room")).json()).room.seats;
+  check(seatsNow[SEAT].status === "away", "退到后台几秒后，别人看到的应该是“暂离”：" + seatsNow[SEAT].status);
+  const stateBack = await get(`/api/state?id=${ID}&token=${TOKEN}&back=1`);
+  check(stateBack.status === 200, "回到前台后能取到最新数据");
+  await sleep(600);
+  seatsNow = (await (await get("/api/room")).json()).room.seats;
+  check(seatsNow[SEAT].status === null, "带着“我回来了”的请求一到，就不再是暂离：" + seatsNow[SEAT].status);
+  }
+
   /* ---------- 3. 离开 ---------- */
   console.log("离开……");
   // 用一个可以拨动的时钟：大厅里页面关掉以后座位要留几秒，测试里不想真等

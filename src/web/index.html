@@ -171,6 +171,7 @@
             </label>
             <div class="avatar-picker" id="lobby-avatars" role="radiogroup" aria-label="选择头像"></div>
             <button class="mini-gold-btn wide" id="lobby-join-btn" type="button">入座</button>
+            <p class="lobby-hint" id="lobby-wake-hint" hidden>这个浏览器没法让屏幕保持常亮：打牌前先把手机的「自动锁定」暂时改成「永不」，不然一会儿就锁屏、会被当成掉线。</p>
           </div>
 
           <div class="lobby-controls" id="lobby-controls" hidden>
@@ -400,6 +401,11 @@
           <button class="menu-row danger" id="menu-home-btn" type="button"><span>保存并回首页</span><small>可随时继续</small></button>
         </div>
         <p class="menu-footnote">当前难度：<span id="menu-difficulty">标准</span> · 模式：<span id="menu-mode">单人</span></p>
+        <p class="menu-footnote menu-net" id="menu-net" hidden></p>
+        <details class="menu-net-log" id="menu-net-log" hidden>
+          <summary>连接情况明细（掉了线的话，把这里的内容告诉我）</summary>
+          <pre id="menu-net-history"></pre>
+        </details>
       </div>
     </div>
 

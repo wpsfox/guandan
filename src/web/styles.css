@@ -1893,6 +1893,17 @@ input, textarea { font: inherit; }
 .menu-row.danger small { color: rgba(224, 141, 141, 0.5); }
 .menu-row.danger:hover { background: rgba(224, 141, 141, 0.07); border-color: rgba(224, 141, 141, 0.18); }
 .menu-footnote { margin: 22px 0 0; text-align: center; font-size: 9px; letter-spacing: 0.08em; color: var(--muted); }
+/* 菜单里的“连接情况”（联机时才有） */
+.menu-footnote.menu-net { margin-top: 10px; line-height: 1.7; letter-spacing: 0.03em; }
+/* 联机时菜单底下多出“连接情况”：上面每一行收紧一点，尽量不用滚动就能看全（手机横屏那套排版本来就很紧，不动） */
+@media (min-height: 521px) {
+  .menu-modal.has-net h2 { margin-bottom: 14px; }
+  .menu-modal.has-net .menu-row { padding-top: 10px; padding-bottom: 10px; }
+  .menu-modal.has-net .menu-footnote { margin-top: 12px; }
+}
+.menu-net-log { margin-top: 6px; text-align: center; font-size: 10px; color: var(--muted); }
+.menu-net-log summary { cursor: pointer; }
+.menu-net-log pre { margin: 8px 0 0; max-height: 110px; overflow: auto; text-align: left; white-space: pre-wrap; word-break: break-all; font-size: 10px; line-height: 1.6; color: var(--muted-strong); }
 
 /* 四家明牌 */
 .openhands-overlay { padding: 0; background: rgba(1, 12, 8, 0.84); }

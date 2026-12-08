@@ -18,11 +18,11 @@
     const ok = (body) => ({ status: 200, body });
     const fail = (status, error) => ({ status, body: { error } });
 
-    /** 找到这个 id 对应的玩家，并核对 token。 */
-    function auth(id, token) {
+    /** 找到这个 id 对应的玩家，并核对 token。back 为 true 表示人回到前台了（解除暂离）。 */
+    function auth(id, token, back) {
       const me = table.seatOf(id) || table.waitingOf(id);
       if (!me || me.token !== token) return null;
-      table.touch(id);
+      table.touch(id, !!back);
       return me;
     }
 
@@ -41,7 +41,9 @@
       const source = body && typeof body === "object" ? body : {};
       const id = query.params.id != null ? query.params.id : source.id;
       const token = query.params.token != null ? query.params.token : source.token;
-      const me = auth(id, token);
+      // “我回来了”：页面带着 back 来的请求（查询串或请求体里都行）
+      const back = query.params.back === "1" || (source && source.back === 1);
+      const me = auth(id, token, back);
       if (!me) return fail(403, "seat-lost");
       if (pathname === "/api/act" && method === "POST") {
         const result = table.act(id, source.action);
@@ -49,6 +51,10 @@
       }
       if (pathname === "/api/bye" && method === "POST") {
         table.bye(id); // 牌局里马上按掉线处理；大厅里座位先留几秒（见 Table.bye）
+        return ok({ ok: true });
+      }
+      if (pathname === "/api/away" && method === "POST") {
+        table.away(id); // 页面退到了后台（锁屏、切到别的 App）：过几秒按暂离处理
         return ok({ ok: true });
       }
       if (pathname === "/api/state" && method === "GET") {
@@ -64,7 +70,7 @@
      */
     function poll(query) {
       const id = query.id;
-      const me = auth(id, query.token);
+      const me = auth(id, query.token, query.back === "1");
       if (!me) return { wait: false, status: 403, body: { error: "seat-lost" } };
       const since = Number(query.since);
       if (since < table.version) {

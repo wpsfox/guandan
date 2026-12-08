@@ -4,6 +4,7 @@
    3. 真人只靠“自己看到的数据”就能合法出牌，一直打到整场结束
    4. 掉线后电脑代打，回来后接着自己打；托管；中途离开；等下一局入座
    5. 没人在线时牌桌停下来等；很久没人回来，或者最后一个人走了，牌桌回到大厅
+   6. 掉线判定的余量；锁屏、切到别的 App 算“暂离”，回来就恢复；电脑接手前多等几秒
    运行：node tests/online.js */
 "use strict";
 const path = require("path");
@@ -11,6 +12,7 @@ const web = path.join(__dirname, "..", "src", "web", "js");
 const E = require(path.join(web, "engine.js"));
 const AI = require(path.join(web, "ai.js"));
 const T = require(path.join(web, "table.js"));
+const H = require(path.join(web, "host.js"));
 
 function mulberry32(seed) {
   let a = seed >>> 0;
@@ -453,5 +455,101 @@ console.log("散场……");
 }
 
 sectionDone("散场");
+
+/* ---------- 6. 掉线判定的余量；暂离；电脑接手前多等几秒 ---------- */
+console.log("掉线的余量、暂离……");
+{
+  // 客户端最多 8 秒问一次，14 秒没回音就重新问。所以十几秒没消息不该被当成掉线。
+  const { table, clock } = newTable(91);
+  const a = table.join({ name: "甲" });
+  const b = table.join({ name: "乙" });
+  table.addBot();
+  table.addBot();
+  table.act(a.id, { type: "start" });
+  check(T.DEAD_MS >= 18000, "掉线判定至少要留 18 秒，不然信号差一点就误判");
+  advanceWatching(table, clock, [a], T.DEAD_MS - 4000);
+  check(table.seatOf(b.id).connected === true, `${(T.DEAD_MS - 4000) / 1000} 秒没消息，不该算掉线`);
+  advanceWatching(table, clock, [a], 5000);
+  check(table.seatOf(b.id).connected === false, "真的很久没消息才算掉线");
+  check(roomStatus(table.view(a.id), 1) === "offline", "没有退到后台的人，写的是“掉线”");
+  table.touch(b.id);
+  clock.advance(300);
+  check(table.seatOf(b.id).connected === true, "一来消息就算回来了");
+}
+
+{
+  const { table, clock } = newTable(92);
+  const a = table.join({ name: "甲" });
+  const b = table.join({ name: "乙" });
+  table.addBot();
+  table.addBot();
+  table.act(a.id, { type: "start" });
+  const host = H.createHost({ table });
+
+  // 乙锁屏了：页面退到后台，马上告诉服务器
+  const away = host.handle("POST", "/api/away", { id: b.id, token: b.token });
+  check(away.status === 200 && away.body.ok, "可以说一声“我暂离了”");
+  check(host.handle("POST", "/api/away", { id: b.id, token: "猜的" }).status === 403, "token 不对不能替别人说");
+  check(table.seatOf(b.id).connected === true, "刚退到后台，还算是连着的（也许只是误触）");
+  advanceWatching(table, clock, [a], T.AWAY_GRACE + 700);
+  check(table.seatOf(b.id).connected === false, "退到后台超过几秒，就算暂离");
+  check(roomStatus(table.view(a.id), 1) === "away", "别人看到的应该是“暂离”，不是“掉线”");
+
+  // 电脑上的后台标签页照样在轮询：不能因为还有消息就当他回来了
+  const idle = host.poll({ id: b.id, token: b.token, since: table.version });
+  check(idle.wait === true, "后台标签页的轮询照样被压着");
+  clock.advance(400);
+  check(table.seatOf(b.id).connected === false, "光有轮询、人没回来看：还是暂离");
+
+  // 回到前台：第一个请求带上 back
+  const back = host.poll({ id: b.id, token: b.token, since: table.version, back: "1" });
+  check(back.wait === true, "没有新数据时，带 back 的轮询也被压着");
+  clock.advance(300);
+  check(table.seatOf(b.id).connected === true, "页面回到前台后马上恢复");
+  check(roomStatus(table.view(a.id), 1) === null, "别人看到他回来了");
+  check(host.handle("POST", "/api/act", { id: b.id, token: b.token, back: 1, action: { type: "ready" } }).status !== 403, "操作请求里带 back 也认");
+}
+
+{
+  // 轮到一个人时他锁屏了：电脑要接手，但多等几秒，别一掉线就抢着替他出牌
+  // （第一局谁先出是随机的，所以四个人都是真人，轮到谁就让谁“锁屏”）
+  const { table, clock } = newTable(94);
+  const players = ["甲", "乙", "丙", "丁"].map((name) => table.join({ name }));
+  table.act(players[0].id, { type: "start" });
+  const leader = table.game.turn;
+  const who = players[leader];
+  const watchers = players.filter((player) => player !== who);
+  const moves = () => table.game.log.filter((entry) => entry.seat === leader).length;
+  table.away(who.id);
+  advanceWatching(table, clock, watchers, T.AWAY_GRACE + 2600);
+  check(moves() === 0, "刚暂离几秒，电脑先别替他出牌");
+  advanceWatching(table, clock, watchers, 4000);
+  check(moves() > 0, "等了几秒还没回来，电脑才接手");
+
+  // 托管的人是明确说了“让电脑替我打”的：不用等这么久
+  const { table: t2, clock: c2 } = newTable(95);
+  const c = t2.join({ name: "丙" });
+  t2.addBot();
+  t2.addBot();
+  t2.addBot();
+  t2.act(c.id, { type: "start" });
+  if (t2.game.turn === 0) {
+    const movesC = () => t2.game.log.filter((entry) => entry.seat === 0).length;
+    t2.act(c.id, { type: "auto", value: true });
+    c2.advance(3200, 100);
+    check(movesC() > 0, "托管的人，电脑很快就接手");
+  }
+}
+
+{
+  // 大厅里锁屏：座位不受影响
+  const { table, clock } = newTable(93);
+  const a = table.join({ name: "丙" });
+  table.away(a.id);
+  clock.advance(T.DEAD_MS + 1000);
+  check(table.seats[0].kind === "human" && table.seats[0].id === a.id, "在大厅里锁屏再久，座位也还在");
+}
+
+sectionDone("掉线的余量、暂离");
 console.log(failed ? `失败 ${failed} 项` : "全部通过");
 process.exit(failed ? 1 : 0);

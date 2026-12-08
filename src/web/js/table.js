@@ -21,9 +21,13 @@
   const BOT_NAMES = ["电脑·小掼", "电脑·阿蛋", "电脑·老K", "电脑·阿九"];
   const AVATAR_COUNT = 12; // 和界面的 12 个卡通头像对应
   const BOT_DELAY = [650, 1300]; // 电脑想多久再出牌（毫秒）
-  const DEAD_MS = 15000; // 这么久没有消息，就当掉线了
+  // 客户端最多 8 秒问一次，14 秒没回音就重新问。所以 20 秒没有消息才是真的断了：
+  // 信号差一点、手机卡一下，都不该被当成掉线。
+  const DEAD_MS = 20000; // 这么久没有消息，就当掉线了
+  const AWAY_GRACE = 5000; // 页面退到后台（锁屏、切到别的 App）这么久，就按暂离处理
   const BYE_GRACE = 5000; // 大厅里页面关掉以后，座位留这么久（刷新页面、开着两个窗口都不会丢座位）
-  const AUTO_GRACE = 1500; // 掉线或托管后，电脑多久接手
+  const AUTO_GRACE = 1500; // 托管后，电脑多久接手
+  const OFFLINE_GRACE = 4000; // 掉线、暂离后，电脑多久接手（多给几秒，让人来得及回来）
   const READY_TIMEOUT = 45000; // 结算画面最多停多久
   const IDLE_TIMEOUT = 2000; // 结算时坐着的真人都掉线了、只有等座位的人在：停多久就发下一局
   const EMPTY_TIMEOUT = 60 * 60 * 1000; // 一个人都没有这么久，这一场就算散了
@@ -121,6 +125,7 @@
         auto: false, // 托管中：电脑替这个真人出牌
         lastSeen: 0,
         bye: null, // 大厅里页面关掉的时刻；过几秒没回来就让座
+        away: null, // 牌局里页面退到后台的时刻（锁屏、切到别的 App）
         order: 0,
       }));
       this.waiting = []; // 牌局已经开始才来的人，等下一局入座
@@ -181,15 +186,35 @@
       this.version++;
     }
 
-    /** 客户端每次来消息都记一下时间，用来判断掉线。 */
-    touch(id) {
+    /**
+     * 客户端每次来消息都记一下时间，用来判断掉线。
+     * back 为 true 表示“人回来看了”（页面回到前台后的第一个请求）：解除暂离。
+     * 普通的轮询不解除——电脑上的后台标签页照样在轮询，但人并没有在看。
+     */
+    touch(id, back) {
       const now = this.now();
       for (const player of [...this.seats, ...this.waiting]) {
         if (player.id === id) {
           player.lastSeen = now;
           player.bye = null;
+          if (back) player.away = null;
         }
       }
+    }
+
+    /**
+     * 玩家的页面退到了后台（手机锁屏、切到别的 App）。人还在房间里，只是暂时看不着、点不了。
+     * 过 AWAY_GRACE 还没回来就按暂离处理（别人看到“暂离”，轮到他时电脑接手）；
+     * 他一回来看一眼（带 back 的请求）就恢复。大厅里不用管。
+     */
+    away(id) {
+      const player = this.seatOf(id) || this.waitingOf(id);
+      if (!player) return { ok: false, error: "没有这个玩家" };
+      if (this.stage !== "lobby") {
+        if (player.away == null) this.changed();
+        player.away = this.now();
+      }
+      return { ok: true };
     }
 
     /**
@@ -260,6 +285,7 @@
         if (input.avatar != null) player.avatar = this.pickAvatar(clampAvatar(input.avatar), player);
         player.connected = true;
         player.lastSeen = this.now();
+        player.away = null;
         if (entry) this.fillSeats();
         this.changed();
         const seated = this.seatOf(player.id);
@@ -302,6 +328,7 @@
             name: "",
             connected: false,
             auto: false,
+            away: null,
             order: 0,
           });
         } else {
@@ -597,7 +624,8 @@
       let dirty = false;
       const wasAttended = this.attended();
       for (const player of [...this.humans(), ...this.waiting]) {
-        const alive = now - player.lastSeen < DEAD_MS;
+        const away = player.away != null && now - player.away >= AWAY_GRACE;
+        const alive = now - player.lastSeen < DEAD_MS && !away;
         if (alive !== player.connected) {
           player.connected = alive;
           dirty = true;
@@ -628,7 +656,9 @@
         if (seat != null && this.isInactive(seat)) {
           const isBot = this.seats[seat].kind === "bot";
           if (!this.botDue.has(seat)) {
-            this.botDue.set(seat, Math.max(now + this.botDelay(), isBot ? this.holdUntil : now + AUTO_GRACE));
+            // 托管的人马上交给电脑；掉线、暂离的人多等一会儿，说不定马上就回来了
+            const grace = isBot ? this.botDelay() : this.seats[seat].auto ? AUTO_GRACE : OFFLINE_GRACE;
+            this.botDue.set(seat, Math.max(now + this.botDelay(), isBot ? this.holdUntil : now + grace));
           } else if (now >= this.botDue.get(seat)) {
             this.botDue.delete(seat);
             this.botMove(seat);
@@ -640,7 +670,10 @@
       } else if (game.phase === "tribute") {
         const pending = game.tribute && game.tribute.pendingReturn;
         if (pending && this.isInactive(pending.recipient)) {
-          if (!this.botDue.has(pending.recipient)) this.botDue.set(pending.recipient, now + 900);
+          if (!this.botDue.has(pending.recipient)) {
+            const who = this.seats[pending.recipient];
+            this.botDue.set(pending.recipient, now + (who.auto ? 900 : OFFLINE_GRACE));
+          }
           else if (now >= this.botDue.get(pending.recipient)) {
             this.botDue.delete(pending.recipient);
             this.botReturn(pending.recipient);
@@ -689,7 +722,7 @@
       if (seat.kind === "bot") return "bot";
       if (seat.kind !== "human") return null;
       if (seat.auto) return "auto";
-      if (!seat.connected) return "offline";
+      if (!seat.connected) return seat.away != null ? "away" : "offline";
       return null;
     }
 
@@ -841,5 +874,5 @@
     }
   }
 
-  return { Table, roomCode, cleanName, DEAD_MS, READY_TIMEOUT };
+  return { Table, roomCode, cleanName, DEAD_MS, AWAY_GRACE, READY_TIMEOUT };
 });
