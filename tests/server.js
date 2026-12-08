@@ -63,14 +63,21 @@ async function main() {
   const html = await index.text();
   check(index.status === 200 && /<html/.test(html), "首页应该能打开");
   check(/text\/html/.test(index.headers.get("content-type")), "首页的类型不对");
-  for (const file of ["/js/engine.js", "/js/ai.js", "/js/hand.js", "/js/hint.js", "/js/net.js", "/js/ui.js", "/styles.css", "/assets/voice/steel-1.mp3", "/assets/joker-big.png"]) {
+  for (const file of ["/js/engine.js", "/js/ai.js", "/js/hand.js", "/js/hint.js", "/js/net.js", "/js/ui.js", "/styles.css", "/assets/joker-big.png"]) {
     check(html.includes(file.slice(1)) || file.includes("voice") || file.includes("joker"), `首页应该引用 ${file}`);
   }
   const script = await get("/js/engine.js");
   check(script.status === 200 && /javascript/.test(script.headers.get("content-type")), "脚本文件的类型不对");
   check(script.headers.get("cache-control") === "no-cache", "脚本文件不该长期缓存，否则更新后手机上还是旧的");
-  const voice = await get("/assets/voice/steel-1.mp3");
-  check(voice.status === 200 && /audio\/mpeg/.test(voice.headers.get("content-type")), "语音文件的类型不对");
+  // 四套声音各 18 段，放在各自的文件夹里：都要能取到、类型都要对
+  let voiceFiles = 0;
+  for (const set of ["v1", "v2", "v3", "v4"]) {
+    for (const key of ["pair", "triple", "fullhouse", "straight", "pairseq", "steel", "bomb", "straightflush", "jokerbomb", "pass", "pass2", "pass3", "beat", "tribute", "return", "anti", "first", "doubledown"]) {
+      const clip = await get(`/assets/voice/${set}/${key}-1.mp3`);
+      if (clip.status === 200 && /audio\/mpeg/.test(clip.headers.get("content-type") || "")) voiceFiles++;
+    }
+  }
+  check(voiceFiles === 72, `四套声音 72 段都要能取到（现在是 ${voiceFiles} 段）`);
   check((await get("/nope.js")).status === 404, "没有的文件应该回 404");
   const raw = await new Promise((resolve, reject) => {
     http.get({ host: "127.0.0.1", port: server.port, path: "/../package.json" }, resolve).on("error", reject);

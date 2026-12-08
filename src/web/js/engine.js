@@ -1063,6 +1063,8 @@
       player.hand = player.hand.filter((c) => !ids.has(c.id));
       this.playedCards.push(...cards);
       const seq = ++this.actionSeq;
+      // 是不是压着别人出的牌（语音要先说“管上”）；新一轮的领出不算
+      const beat = !!this.trick.lastPlay && this.trick.lastPlayer !== seat;
       if (this.trick.lastPlay) {
         this.trick.previousPlay = this.trick.lastPlay;
         this.trick.previousPlayer = this.trick.lastPlayer;
@@ -1088,6 +1090,7 @@
         seq,
         cards: play.cards,
         play,
+        beat,
         text: `${player.name} 出 ${describePlay(play)}`,
       });
       play.cards.forEach((c) => {

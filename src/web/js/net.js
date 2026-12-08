@@ -204,6 +204,7 @@
         id: info.fresh ? null : saved && saved.id,
         token: info.fresh ? null : saved && saved.token,
       };
+      if (info.voice) payload.voice = info.voice; // 想用哪套声音（服务器已经记着的，不传就沿用）
       const result = await net.request("POST", "/api/join", withBack(payload));
       const data = result.json || {};
       if (!result.ok || !data.joined) {
@@ -215,7 +216,13 @@
       back = false;
       setStatus(true);
       const all = loadSaved();
-      all[net.base] = { id: net.id, token: net.token, name: info.name, avatar: info.avatar };
+      all[net.base] = {
+        id: net.id,
+        token: net.token,
+        name: info.name,
+        avatar: info.avatar,
+        voice: info.voice || (saved && saved.voice) || null,
+      };
       storeSaved(all);
       return { ok: true, joined: data.joined, view: data.view };
     };

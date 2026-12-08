@@ -5,6 +5,7 @@
    4. 掉线后电脑代打，回来后接着自己打；托管；中途离开；等下一局入座
    5. 没人在线时牌桌停下来等；很久没人回来，或者最后一个人走了，牌桌回到大厅
    6. 掉线判定的余量；锁屏、切到别的 App 算“暂离”，回来就恢复；电脑接手前多等几秒
+   7. 每人一套声音，四家不重复，别人正用着的换不了；牌局记录里写明每一手是不是压着别人出的
    运行：node tests/online.js */
 "use strict";
 const path = require("path");
@@ -551,5 +552,93 @@ console.log("掉线的余量、暂离……");
 }
 
 sectionDone("掉线的余量、暂离");
+
+/* ---------- 7. 每人一套声音；牌局记录里写明是不是“压着别人出的” ---------- */
+console.log("每人一套声音……");
+{
+  // 入座时说想用哪套就给哪套；两个人想要同一套，后来的拿别的；没挑的自动分一套没人用的
+  const { table } = newTable(97);
+  const a = table.join({ name: "甲", voice: 3 });
+  const b = table.join({ name: "乙", voice: 3 });
+  const c = table.join({ name: "丙" });
+  check(table.seats[a.seat].voice === 3, "甲要第三套，给了第三套");
+  check([1, 2, 4].includes(table.seats[b.seat].voice), "乙也想要第三套，可它被占了：给了别的套");
+  check(
+    [1, 2, 4].includes(table.seats[c.seat].voice) && table.seats[c.seat].voice !== table.seats[b.seat].voice,
+    "丙没挑：自动分了一套没人用的"
+  );
+  const view = table.view(a.id);
+  check(view.me.voice === 3 && view.room.seats[a.seat].voice === 3, "房间里看得到每个座位用哪套声音");
+
+  // 换声音：别人正用着的换不了；胡乱的号不认
+  const kept = table.seats[b.seat].voice;
+  check(table.act(b.id, { type: "voice", value: 3 }).ok, "乙想换成第三套");
+  check(table.seats[b.seat].voice === kept, "第三套甲正用着：乙还是原来那套");
+  table.act(a.id, { type: "voice", value: 99 });
+  check([1, 2, 3, 4].includes(table.seats[a.seat].voice), "号是乱填的：当成没挑，照样有一套自己的声音");
+
+  // 离开以后这套声音让出来
+  const freed = table.seats[a.seat].voice;
+  table.leave(a.id);
+  check(table.seats[a.seat].voice === null, "离开后座位上的声音清掉了");
+  const d = table.join({ name: "丁", voice: freed });
+  check(d.seat === a.seat && table.seats[d.seat].voice === freed, "新来的人可以要这套刚让出来的声音");
+
+  // 电脑也各用一套：四个座位四套声音，不重复；每个人看到的声音和座位对得上
+  check(table.addBot().ok, "剩下的座位加一个电脑");
+  const used = table.seats.map((seat) => seat.voice).sort();
+  check(used.join() === "1,2,3,4", "四个座位四套声音，不重复：" + used.join());
+  check(
+    [b, c, d].every((player) => table.view(player.id).room.seats.every((seat) => seat.voice === table.seats[seat.seat].voice)),
+    "大厅里每个人看到的“谁用哪套声音”都对得上"
+  );
+  check(table.act(table.hostSeat().id, { type: "start" }).ok, "开局");
+  for (const player of [b, c, d]) {
+    const mine = table.view(player.id);
+    check(
+      mine.players.every((seat, index) => seat.voice === table.seats[(player.seat + index) % 4].voice),
+      `坐在 ${player.seat} 号座位的人，牌桌上每个人的声音都和座位对得上`
+    );
+  }
+
+  // 开局时才补上的电脑，声音也是没人用的
+  const { table: t2 } = newTable(99);
+  const e = t2.join({ name: "戊", voice: 4 });
+  t2.act(e.id, { type: "start" });
+  const all = t2.seats.map((seat) => seat.voice).sort();
+  check(all.join() === "1,2,3,4", "开局时补上的电脑，也不会和别人用同一套：" + all.join());
+}
+
+{
+  // 牌局记录：领出不算“压着别人”，接着别人的牌出才算
+  const { table, clock } = newTable(98);
+  const a = table.join({ name: "甲" });
+  table.addBot();
+  table.addBot();
+  table.addBot();
+  table.act(a.id, { type: "start" });
+  const realPlay = E.Game.prototype.play;
+  const expected = new WeakMap(); // 出出去的这一手 → 按规则该不该算“压着别人”
+  E.Game.prototype.play = function (seat, cards) {
+    const before = this.trick && this.trick.lastPlay ? this.trick.lastPlayer : null;
+    const result = realPlay.call(this, seat, cards);
+    if (result.ok && result.play) expected.set(result.play, before !== null && before !== seat);
+    return result;
+  };
+  try {
+    runFor(table, clock, [a], 60000);
+  } finally {
+    E.Game.prototype.play = realPlay;
+  }
+  const plays = table.game.log.filter((entry) => entry.kind === "play");
+  const wrong = plays.filter((entry) => expected.get(entry.play) !== entry.beat).length;
+  const beats = plays.filter((entry) => entry.beat).length;
+  check(plays.length > 20 && wrong === 0, `每一手都写明了是不是压着别人出的：共 ${plays.length} 手，不对 ${wrong} 手`);
+  check(beats > 10 && beats < plays.length, `大部分是压着别人出的，领出只占少数：压过 ${beats} 手`);
+  const sent = table.view(a.id).game.log.filter((entry) => entry.kind === "play");
+  check(sent.length > 0 && sent.every((entry) => typeof entry.beat === "boolean"), "推给玩家的记录里也带着这个标记");
+}
+
+sectionDone("每人一套声音");
 console.log(failed ? `失败 ${failed} 项` : "全部通过");
 process.exit(failed ? 1 : 0);

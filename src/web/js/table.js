@@ -63,6 +63,13 @@
     return Number.isInteger(index) && index >= 0 && index < AVATAR_COUNT ? index : 0;
   }
 
+  // 语音一共四套（网页里的 assets/voice/v1 到 v4），牌桌上四家各用一套
+  const VOICE_COUNT = 4;
+  function clampVoice(value) {
+    const index = Number(value);
+    return Number.isInteger(index) && index >= 1 && index <= VOICE_COUNT ? index : null;
+  }
+
   /** 推给玩家的记录只留界面用得到的字段，别把整手牌都带出去。 */
   function slimLog(log) {
     const out = [];
@@ -72,6 +79,7 @@
       if (Number.isInteger(entry.seat)) item.seat = entry.seat;
       if (entry.seq != null) item.seq = entry.seq;
       if (entry.kind === "play" && entry.play) item.play = { type: entry.play.type, bomb: !!entry.play.bomb };
+      if (entry.kind === "play") item.beat = !!entry.beat; // 压着别人出的牌（语音要先说“管上”）
       out.push(item);
     }
     return out;
@@ -121,6 +129,7 @@
         token: null,
         name: "",
         avatar: 0,
+        voice: null, // 用哪一套声音（1 到 4）
         connected: false,
         auto: false, // 托管中：电脑替这个真人出牌
         lastSeen: 0,
@@ -262,6 +271,20 @@
       return preferred == null ? 0 : preferred;
     }
 
+    /** 挑一套没人用的声音。preferred 是这个人想要的；都被占了就给一套（宁可重复，也不让他没有声音）。 */
+    pickVoice(preferred, self) {
+      const used = new Set(
+        [...this.seats, ...this.waiting]
+          .filter((player) => player.kind && player !== self)
+          .map((player) => player.voice)
+      );
+      if (preferred && !used.has(preferred)) return preferred;
+      for (let index = 1; index <= VOICE_COUNT; index++) {
+        if (!used.has(index)) return index;
+      }
+      return preferred || VOICE_COUNT;
+    }
+
     // ---------- 入座、离开 ----------
 
     /**
@@ -283,6 +306,7 @@
         const name = cleanName(input.name);
         if (name) player.name = name;
         if (input.avatar != null) player.avatar = this.pickAvatar(clampAvatar(input.avatar), player);
+        if (input.voice) player.voice = this.pickVoice(clampVoice(input.voice), player);
         player.connected = true;
         player.lastSeen = this.now();
         player.away = null;
@@ -298,6 +322,7 @@
         token: makeToken(this.rng),
         name: cleanName(input.name) || "玩家",
         avatar: clampAvatar(input.avatar),
+        voice: clampVoice(input.voice),
         connected: true,
         auto: false,
         lastSeen: this.now(),
@@ -305,13 +330,16 @@
         order: ++this.order,
       };
       player.avatar = this.pickAvatar(player.avatar, player);
+      player.voice = this.pickVoice(player.voice, player);
       // 还没开局：有空位就坐。位置都被电脑占着的话，顶掉一个电脑（人比电脑优先）
       const free =
         this.stage === "lobby"
           ? this.seats.find((item) => !item.kind) || this.seats.find((item) => item.kind === "bot")
           : null;
-      if (free) Object.assign(free, player, { seat: free.seat });
-      else this.waiting.push(player);
+      if (free) {
+        Object.assign(free, player, { seat: free.seat });
+        free.voice = this.pickVoice(player.voice, free); // 顶掉的要是电脑，它那套声音可以让出来
+      } else this.waiting.push(player);
       this.changed();
       return { ok: true, id: player.id, token: player.token, seat: free ? free.seat : null, resumed: false };
     }
@@ -326,6 +354,7 @@
             id: null,
             token: null,
             name: "",
+            voice: null,
             connected: false,
             auto: false,
             away: null,
@@ -353,7 +382,7 @@
     abandon() {
       for (const seat of this.seats) {
         if (seat.kind === "bot") {
-          Object.assign(seat, { kind: null, name: "", avatar: 0, connected: false, order: 0 });
+          Object.assign(seat, { kind: null, name: "", avatar: 0, voice: null, connected: false, order: 0 });
         }
       }
       this.stage = "lobby";
@@ -392,6 +421,7 @@
         const player = this.waiting.splice(index >= 0 ? index : 0, 1)[0];
         player.order = ++this.order;
         Object.assign(seat, player, { seat: seat.seat });
+        seat.voice = this.pickVoice(seat.voice, seat);
       }
     }
 
@@ -408,6 +438,7 @@
         token: null,
         name: BOT_NAMES[this.botSerial % BOT_NAMES.length],
         avatar: this.pickAvatar(null, null),
+        voice: this.pickVoice(null, seat),
         connected: true,
         auto: false,
         lastSeen: 0,
@@ -421,7 +452,7 @@
       if (this.stage !== "lobby") return { ok: false, error: "牌局已经开始" };
       const seat = this.seats[seatIndex];
       if (!seat || seat.kind !== "bot") return { ok: false, error: "这个座位不是电脑" };
-      Object.assign(seat, { kind: null, name: "", avatar: 0, connected: false });
+      Object.assign(seat, { kind: null, name: "", avatar: 0, voice: null, connected: false });
       this.fillSeats();
       this.changed();
       return { ok: true };
@@ -447,6 +478,7 @@
             kind: "bot",
             name: BOT_NAMES[this.botSerial % BOT_NAMES.length],
             avatar: this.pickAvatar(null, null),
+            voice: this.pickVoice(null, seat),
             connected: true,
           });
         }
@@ -490,6 +522,7 @@
         const player = this.waiting.splice(index, 1)[0];
         player.order = ++this.order;
         Object.assign(seat, player, { seat: seat.seat, auto: false });
+        seat.voice = this.pickVoice(seat.voice, seat);
       }
     }
 
@@ -517,6 +550,16 @@
         seat.auto = !!action.value;
         this.changed();
         return { ok: true };
+      }
+      // 换一套声音：别人正用着的不给；想要的那套空着就换过去，不然保持原来的
+      if (type === "voice") {
+        if (!seat) return { ok: false, error: "你还没有座位" };
+        const voice = this.pickVoice(clampVoice(action.value), seat);
+        if (voice !== seat.voice) {
+          seat.voice = voice;
+          this.changed();
+        }
+        return { ok: true, voice };
       }
       if (type === "leave") return this.leave(id);
 
@@ -741,6 +784,7 @@
           name: seat.kind ? seat.name : "",
           kind: seat.kind,
           avatar: seat.avatar,
+          voice: seat.voice,
           status: this.seatStatus(seat),
           cards: this.game && seat.kind ? this.game.players[seat.seat].hand.length : 0,
           place: this.game && seat.kind ? this.game.players[seat.seat].finishPlace : null,
@@ -853,6 +897,7 @@
           avatar: me.avatar,
           isHost: this.isHost(me.id),
           auto: me.auto,
+          voice: me.voice,
         },
         room: this.roomView(),
       };
@@ -864,6 +909,7 @@
             seat: index,
             name: source.name,
             avatar: source.avatar,
+            voice: source.voice,
             kind: source.kind,
             status: this.seatStatus(source),
             isHost: this.isHost(source.id),

@@ -527,11 +527,16 @@
   }
 
   /* ============================ 语音播报 ============================ */
-  // 语音文件放在 assets/voice/<名字>-<序号>.mp3。同一句有几段就轮换着播，听不出生硬的重复。
+  // 语音文件放在 assets/voice/v<几号>/<名字>-1.mp3。每一套一个文件夹（v1 到 v4），牌桌上四家各用一套：
+  // 单人版按座位固定（VOICE_BY_SEAT），联机时每人自己选（见 voiceOf）。
   // 文件不存在就安静跳过，不报错、不打断牌局。
   const VOICE_DIR = "assets/voice/";
-  const VOICE_TAKES = 3;
+  const VOICE_SETS = [1, 2, 3, 4];
+  const VOICE_BY_SEAT = [1, 2, 3, 4]; // 单人版：你、东家、北家、西家各用哪一套
+  const VOICE_LABELS = ["一", "二", "三", "四"];
   const VOICE_VOLUMES = [0.5, 0.9, 1];
+  const PASS_LINES = ["pass", "pass2", "pass3"]; // “不出”的三种说法：不出、过、要不起
+  let passLine = 0;
   const VOICE_NAMES = [
     "pair",
     "triple",
@@ -543,6 +548,9 @@
     "straightflush",
     "jokerbomb",
     "pass",
+    "pass2",
+    "pass3",
+    "beat",
     "tribute",
     "return",
     "anti",
@@ -550,7 +558,7 @@
     "doubledown",
   ];
   const Voice = {
-    clips: new Map(), // key → { list: [audio], next, missing }
+    clips: new Map(), // "<几号>/<名字>" → { list: [audio], missing }
     unlocked: false, // 已经有过一次“点按解锁”了（手机上不点一下就不出声）
     needsUnlock: false, // 解锁之后又新建了语音，下次点按时再解一次
     /** 在用户的点按里调用：每段语音悄悄放一下再停，之后程序就能随时放了。 */
@@ -574,35 +582,38 @@
         });
       });
     },
-    clip(key) {
-      let clip = this.clips.get(key);
+    clip(key, set) {
+      const id = `${set}/${key}`;
+      let clip = this.clips.get(id);
       if (clip) return clip;
       this.needsUnlock = this.unlocked;
-      clip = { list: [], next: 0, missing: false };
-      this.clips.set(key, clip);
-      for (let i = 1; i <= VOICE_TAKES; i++) {
-        const audio = new Audio(`${VOICE_DIR}${key}-${i}.mp3`);
-        audio.preload = "auto";
-        // 这一段文件不存在：从列表里拿掉；一段都没有时这句整体不再尝试
-        audio.addEventListener("error", () => {
-          clip.list = clip.list.filter((item) => item !== audio);
-          if (!clip.list.length) clip.missing = true;
-        });
-        clip.list.push(audio);
-      }
+      clip = { list: [], missing: false };
+      this.clips.set(id, clip);
+      const audio = new Audio(`${VOICE_DIR}v${set}/${key}-1.mp3`);
+      audio.preload = "auto";
+      // 这个文件不存在：这句整体不再尝试
+      audio.addEventListener("error", () => {
+        clip.list = [];
+        clip.missing = true;
+      });
+      clip.list.push(audio);
       return clip;
     },
     preload() {
       if (!state.sound || !state.settings.voice) return;
-      VOICE_NAMES.forEach((key) => this.clip(key));
+      // 四套一共 72 段。App 里是本地文件，一次全读；网页上分几批读，别一下子挤满连接
+      VOICE_SETS.forEach((set, index) => {
+        const load = () => VOICE_NAMES.forEach((key) => this.clip(key, set));
+        if (window.location.protocol === "file:" || index === 0) load();
+        else setTimeout(() => load(), 600 * index);
+      });
     },
-    play(key) {
+    play(key, set) {
       // 没有对应语音的（比如单张不报）直接跳过，不去找文件
       if (!key || !state.sound || !state.settings.voice) return false;
-      const clip = this.clip(key);
+      const clip = this.clip(key, VOICE_SETS.includes(set) ? set : VOICE_SETS[0]);
       if (clip.missing || !clip.list.length) return false;
-      const audio = clip.list[clip.next % clip.list.length];
-      clip.next++;
+      const audio = clip.list[0];
       try {
         audio.currentTime = 0;
         audio.volume = state.settings.voiceVolume;
@@ -613,7 +624,33 @@
       }
       return true;
     },
+    /** 先说一句，说完了紧接一句（“管上”后面接牌型）。第一句没有录音，就直接说第二句。 */
+    playThen(first, second, set) {
+      if (!this.play(first, set)) return this.play(second, set);
+      const audio = this.clip(first, VOICE_SETS.includes(set) ? set : VOICE_SETS[0]).list[0];
+      let done = false;
+      const next = () => {
+        if (done) return;
+        done = true;
+        this.play(second, set);
+      };
+      audio.addEventListener("ended", next, { once: true });
+      setTimeout(next, 2500); // 没等到“说完”（被打断了）：过一会儿也接上
+      return true;
+    },
   };
+
+  /** 这个座位用哪套声音：联机时每人自己选的（记在座位上）；单人版按座位固定。 */
+  function voiceOf(seat) {
+    const online = Online.inGame && Online.view && Online.view.players ? Online.view.players[seat] : null;
+    return (online && online.voice) || VOICE_BY_SEAT[((seat | 0) % 4 + 4) % 4];
+  }
+
+  /** 刚打出去的这一手是不是压着别人出的：看牌局记录的最后一条。 */
+  function lastPlayBeat(game) {
+    const entry = game.log[game.log.length - 1];
+    return !!(entry && entry.kind === "play" && entry.beat);
+  }
 
   /** 这一手牌该报什么；单张不报。 */
   function voiceKeyForPlay(play) {
@@ -621,19 +658,25 @@
     return VOICE_NAMES.includes(play.type) ? play.type : "";
   }
 
-  function announceMove(result) {
+  /** seat：谁出的牌；beat：是不是压着别人的牌。 */
+  function announceMove(result, seat, beat) {
     if (!result || !result.ok) return;
     if (result.play) {
       Sound.play(result.play.bomb);
-      Voice.play(voiceKeyForPlay(result.play));
+      const key = voiceKeyForPlay(result.play);
+      // 压住了别人的牌：先说“管上”，再报牌型。单张照旧不报，免得太吵
+      if (key && beat) Voice.playThen("beat", key, voiceOf(seat));
+      else Voice.play(key, voiceOf(seat));
     } else {
-      announcePass();
+      announcePass(seat);
     }
   }
 
-  function announcePass() {
+  function announcePass(seat) {
     Sound.pass();
-    Voice.play("pass");
+    // 不出、过、要不起：轮换着说
+    passLine = (passLine + 1) % PASS_LINES.length;
+    Voice.play(PASS_LINES[passLine], voiceOf(seat));
   }
 
   /** 有人打完牌、本局分出胜负时的播报。 */
@@ -645,14 +688,16 @@
       state.announcedFirst = false;
       state.announcedDouble = false;
     }
+    // 头游、双下：让头游那个人自己说
+    const hero = Number.isInteger(game.finishOrder[0]) ? voiceOf(game.finishOrder[0]) : undefined;
     if (!state.announcedFirst && game.finishOrder.length === 1) {
       state.announcedFirst = true;
-      Voice.play("first");
+      Voice.play("first", hero);
     }
     const result = game.roundResult;
     if (!state.announcedDouble && result && result.doubleDown) {
       state.announcedDouble = true;
-      Voice.play("doubledown");
+      Voice.play("doubledown", hero);
     }
   }
 
@@ -2152,7 +2197,7 @@
       syncActions();
       return;
     }
-    announceMove(result);
+    announceMove(result, state.viewSeat, lastPlayBeat(state.game));
     haptic(result.play.bomb);
     if (Online.inGame) Online.send({ type: "play", cards: cards.map((card) => card.id) }, result.play.seq);
     state.selected.clear();
@@ -2177,7 +2222,7 @@
       toast(result.error || "现在不能不出");
       return;
     }
-    announcePass();
+    announcePass(state.viewSeat);
     if (Online.inGame) Online.send({ type: "pass" }, state.game.actionSeq);
     state.selected.clear();
     state.hintIds.clear();
@@ -2238,7 +2283,7 @@
       if (!result.ok) return;
       state.selected.clear();
       state.hintIds.clear();
-      announcePass();
+      announcePass(seat);
       if (Online.inGame) Online.send({ type: "pass" }, g.actionSeq);
       toast("没有能压过桌面的牌，已自动不出");
       afterMove();
@@ -2331,7 +2376,7 @@
         if (!result || !result.ok) return;
       }
     }
-    announceMove(result);
+    announceMove(result, seat, lastPlayBeat(game));
     afterMove();
   }
 
@@ -2637,6 +2682,7 @@
         const line = (tribute.logs || []).find((item) => item.kind === "anti-tribute");
         steps.push({
           kind: "anti",
+          from: line ? line.from : undefined,
           text: line ? line.text.replace(/^抗贡[：:]\s*/, "") : "手握两张大王，本局免贡",
         });
       } else {
@@ -2703,8 +2749,10 @@
       const kind = steps[index].kind;
       let count = 1;
       while (index + count < steps.length && steps[index + count].kind === kind) count++;
-      if (kind === "anti") Voice.play("anti");
-      else Voice.play(kind === "return" ? "return" : "tribute");
+      // 进贡的人说“进贡”，还贡的人说“还贡”，抗贡的人说“抗贡”
+      const speaker = voiceOf(steps[index].from);
+      if (kind === "anti") Voice.play("anti", speaker);
+      else Voice.play(kind === "return" ? "return" : "tribute", speaker);
       for (let lane = 0; lane < count && alive() && !session.skipped; lane++) {
         const step = steps[index + lane];
         const line = session.lines[index + lane];
@@ -3467,7 +3515,7 @@
     syncSettingsUI();
     if (state.game) renderGame();
     Sound.select();
-    if (key === "voiceVolume") Voice.play("steel");
+    if (key === "voiceVolume") Voice.play("steel", VOICE_BY_SEAT[0]);
   }
 
   function toggleSetting(key) {
@@ -3475,7 +3523,7 @@
     state.settings[key] = !state.settings[key];
     if (key === "sound") state.sound = state.settings.sound;
     // 打开语音时播一句，确认声音正常
-    if (key === "voice" && state.settings.voice) Voice.play("bomb");
+    if (key === "voice" && state.settings.voice) Voice.play("bomb", VOICE_BY_SEAT[0]);
     saveStoredSettings();
     syncSettingControls();
     updateSoundButtons();
@@ -5457,6 +5505,7 @@
     server: null, // App 内置服务器的信息
     serverWaiter: null,
     joinAvatar: 0,
+    joinVoice: null, // 还没入座时选好的声音（入座以后以座位上的为准）
     joining: false,
     netArchive: null, // 重新入座之前的连接记录
     netDrops: 0, // 重新入座之前断过几次
@@ -5703,7 +5752,7 @@
     const saved = net.saved();
     if (saved && saved.id) {
       // 上次在这个房间里坐过：直接回去（服务器重开过的话，就当新人重新入座）
-      const result = await net.join({ name: saved.name, avatar: saved.avatar });
+      const result = await net.join({ name: saved.name, avatar: saved.avatar, voice: saved.voice });
       if (Online.net !== net) return;
       if (result.ok) {
         applyOnlineState(result.view);
@@ -5769,6 +5818,7 @@
     let note;
     if (room.started) note = seat.cards ? `剩 ${seat.cards} 张` : "已出完";
     else note = where;
+    if (seat.voice && VOICE_LABELS[seat.voice - 1]) note = `${note} · 声音${VOICE_LABELS[seat.voice - 1]}`;
     return `
       <div class="lobby-seat${isMe ? " is-me" : ""}">
         ${tag ? `<span class="lobby-tag${warn ? " is-warn" : ""}">${tag}</span>` : ""}
@@ -5842,6 +5892,30 @@
       joinBtn.disabled = Online.joining || !room;
       joinBtn.textContent = Online.joining ? "正在入座……" : "入座";
     }
+    // 声音：每人一套。没入座先选好，入座以后随时能换；别人正用着的不能选
+    const voices = $("#lobby-voices");
+    if (voices) {
+      const seatedNow = !!me && me.seat !== null && !!room;
+      const taken = new Set(
+        (room ? room.seats : []).filter((seat) => seat.kind && !(me && seat.seat === me.seat)).map((seat) => seat.voice)
+      );
+      if (seatedNow && me.voice) Online.joinVoice = me.voice;
+      if (!Online.joinVoice || taken.has(Online.joinVoice)) {
+        Online.joinVoice = VOICE_SETS.find((set) => !taken.has(set)) || Online.joinVoice || VOICE_SETS[0];
+      }
+      if (!voices.children.length) {
+        voices.innerHTML = VOICE_SETS.map(
+          (set, index) => `<button type="button" role="radio" data-voice="${set}">声音${VOICE_LABELS[index]}</button>`
+        ).join("");
+      }
+      $$("button", voices).forEach((button) => {
+        const on = Number(button.dataset.voice) === Online.joinVoice;
+        button.classList.toggle("is-active", on);
+        button.setAttribute("aria-checked", on ? "true" : "false");
+        button.disabled = !on && taken.has(Number(button.dataset.voice));
+      });
+      if (voices.parentElement) voices.parentElement.hidden = !room;
+    }
     // 这个浏览器不支持“屏幕常亮”：提醒一句，不然手机一会儿就锁屏、被当成掉线
     const wakeHint = $("#lobby-wake-hint");
     if (wakeHint) wakeHint.hidden = !(IS_PHONE && !CAN_KEEP_AWAKE);
@@ -5890,7 +5964,7 @@
     const name = ($("#lobby-name")?.value || "").trim().slice(0, 8) || "玩家";
     Online.joining = true;
     renderLobby(null);
-    const result = await net.join({ name, avatar: Online.joinAvatar, fresh: true });
+    const result = await net.join({ name, avatar: Online.joinAvatar, voice: Online.joinVoice, fresh: true });
     if (Online.net !== net) return;
     Online.joining = false;
     if (!result.ok) {
@@ -5975,6 +6049,7 @@
         target.searchParams.set("moved", "1");
         target.searchParams.set("name", name);
         target.searchParams.set("avatar", String(avatarIndexOf(saved ? saved.avatar : Online.joinAvatar)));
+        target.searchParams.set("voice", String((saved && saved.voice) || Online.joinVoice || ""));
         window.location.replace(target.href);
         return;
       } catch (e) {
@@ -6127,8 +6202,8 @@
     const entries = (game.log || []).filter((entry) => Number.isInteger(entry.seq) && entry.seq > from);
     if (entries.length > 8) return; // 一次来了很多条（断线后重新连上）：不补播，免得噼里啪啦
     for (const entry of entries) {
-      if (entry.kind === "play" && entry.play) announceMove({ ok: true, play: entry.play });
-      else if (entry.kind === "pass") announcePass();
+      if (entry.kind === "play" && entry.play) announceMove({ ok: true, play: entry.play }, entry.seat, !!entry.beat);
+      else if (entry.kind === "pass") announcePass(entry.seat);
     }
   }
 
@@ -6191,6 +6266,16 @@
       if (!option) return;
       Online.joinAvatar = avatarIndexOf(Number(option.dataset.avatar));
       syncLobbyAvatars();
+    });
+    $("#lobby-voices")?.addEventListener("click", (event) => {
+      const option = event.target.closest("button[data-voice]");
+      if (!option) return;
+      const set = Number(option.dataset.voice);
+      if (Online.net && Online.net.id) onlineAct({ type: "voice", value: set }); // 已经坐下：让服务器换
+      else {
+        Online.joinVoice = set;
+        renderLobby(null);
+      }
     });
     $("#lobby-copy-btn")?.addEventListener("click", async () => {
       const ok = await copyText($("#lobby-url").value);
@@ -6269,8 +6354,8 @@
       this.refresh();
       return !!(game.tribute && game.tribute.pendingReturn);
     },
-    say(key) {
-      return Voice.play(key);
+    say(key, set) {
+      return Voice.play(key, set);
     },
     hint() {
       return state.game ? HINT.advise(state.game, state.viewSeat) : null;
@@ -6456,7 +6541,11 @@
     try {
       const params = new URLSearchParams(window.location.search);
       if (params.get("moved") === "1") {
-        moved = { name: (params.get("name") || "").slice(0, 8), avatar: avatarIndexOf(Number(params.get("avatar"))) };
+        moved = {
+          name: (params.get("name") || "").slice(0, 8),
+          avatar: avatarIndexOf(Number(params.get("avatar"))),
+          voice: Number(params.get("voice")) || null,
+        };
         window.history.replaceState(null, "", window.location.pathname); // 网址收拾干净，刷新时不再当成“搬家”
       }
     } catch (e) {}
@@ -6468,6 +6557,7 @@
     }
     state.settings.onlineName = moved.name;
     Online.joinAvatar = moved.avatar;
+    Online.joinVoice = moved.voice;
     await startOnline(window.location.origin, room);
     if (!Online.net) return;
     toast("服务器换了端口，已经自动找回来");
