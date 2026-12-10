@@ -140,6 +140,9 @@ final class ControllerHub {
             let key = ObjectIdentifier(controller)
             guard let slot = slots[key] else { continue }
             let profile = controller.physicalInputProfile
+            let model = "\(controller.productCategory) \(controller.vendorName ?? "")".lowercased()
+            let singleJoyCon = model.contains("joy-con") && !model.contains("pair") &&
+                (model.contains("(l)") || model.contains("(r)") || model.contains("joy-con l") || model.contains("joy-con r"))
             let down = previousButtons[key] ?? []
             var nextDown = Set<String>()
 
@@ -147,7 +150,7 @@ final class ControllerHub {
                 let pressed = button.isPressed || button.value > 0.55
                 if pressed {
                     nextDown.insert(name)
-                    if !down.contains(name), let action = action(forButton: name, profile: profile) {
+                    if !down.contains(name), let action = action(forButton: name, singleJoyCon: singleJoyCon) {
                         send(slot: slot, action: action)
                     }
                 }
@@ -160,30 +163,26 @@ final class ControllerHub {
 
             let directions = previousDirections[key] ?? []
             var nextDirections = Set<String>()
-            for (_, dpad) in profile.dpads {
-                let x = dpad.xAxis.value
-                let y = dpad.yAxis.value
+            var pads = Array(profile.dpads.values)
+            if let extended = controller.extendedGamepad {
+                pads += [extended.dpad, extended.leftThumbstick, extended.rightThumbstick]
+            }
+            if let micro = controller.microGamepad { pads.append(micro.dpad) }
+            for pad in pads {
+                let x = pad.xAxis.value
+                let y = pad.yAxis.value
                 let threshold: Float = 0.55
-                var dirs: [String] = []
-                if dpad.up.isPressed || y > threshold { dirs.append("up") }
-                if dpad.down.isPressed || y < -threshold { dirs.append("down") }
-                if dpad.left.isPressed || x < -threshold { dirs.append("left") }
-                if dpad.right.isPressed || x > threshold { dirs.append("right") }
-                for dir in dirs {
-                    nextDirections.insert(dir)
-                    let stampKey = "\(dir)"
-                    let due = repeatAt[key]?[stampKey] ?? 0
-                    if !directions.contains(dir) {
-                        send(slot: slot, action: dir)
-                        var map = repeatAt[key] ?? [:]
-                        map[stampKey] = now + 0.36
-                        repeatAt[key] = map
-                    } else if now >= due {
-                        send(slot: slot, action: dir)
-                        var map = repeatAt[key] ?? [:]
-                        map[stampKey] = now + 0.13
-                        repeatAt[key] = map
-                    }
+                if pad.up.isPressed || y > threshold { nextDirections.insert("up") }
+                if pad.down.isPressed || y < -threshold { nextDirections.insert("down") }
+                if pad.left.isPressed || x < -threshold { nextDirections.insert("left") }
+                if pad.right.isPressed || x > threshold { nextDirections.insert("right") }
+            }
+            for direction in ["up", "down", "left", "right"] where nextDirections.contains(direction) {
+                let held = directions.contains(direction)
+                let due = repeatAt[key]?[direction] ?? 0
+                if !held || now >= due {
+                    send(slot: slot, action: direction)
+                    repeatAt[key, default: [:]][direction] = now + (held ? 0.13 : 0.36)
                 }
             }
             previousDirections[key] = nextDirections
@@ -196,7 +195,19 @@ final class ControllerHub {
         }
     }
 
-    private func action(forButton name: String, profile: GCPhysicalInputProfile) -> String? {
+    private func action(forButton name: String, singleJoyCon: Bool) -> String? {
+        let lower = name.lowercased()
+        if singleJoyCon {
+            if ["sl", "button sl", "left side button"].contains(lower) { return "confirm" }
+            if ["sr", "button sr", "right side button"].contains(lower) { return "play" }
+            switch name {
+            case GCInputLeftShoulder: return "confirm"
+            case GCInputRightShoulder: return "play"
+            case GCInputLeftTrigger, GCInputRightTrigger: return "hint"
+            case GCInputLeftThumbstickButton, GCInputRightThumbstickButton: return "back"
+            default: break
+            }
+        }
         switch name {
         case GCInputButtonA:
             return "confirm"
@@ -210,23 +221,15 @@ final class ControllerHub {
             return "menu"
         case GCInputButtonShare:
             return "back"
-        case GCInputLeftShoulder, GCInputRightShoulder:
-            // On a single Joy-Con the SL/SR rail buttons surface here.
-            return profile.buttons[GCInputButtonA] != nil ? "hint" : "confirm"
-        case GCInputLeftTrigger:
-            return profile.buttons[GCInputButtonA] != nil ? "back" : "play"
-        case GCInputRightTrigger:
+        case GCInputLeftShoulder:
+            return "clear"
+        case GCInputRightShoulder:
+            return "flush"
+        case GCInputLeftTrigger, GCInputRightTrigger:
             return "hint"
         default:
-            let lower = name.lowercased()
             if lower.contains("menu") || lower.contains("start") { return "menu" }
             if lower.contains("share") || lower.contains("select") { return "back" }
-            if lower.contains("shoulder") || lower.contains("sl") || lower.contains("sr") {
-                return profile.buttons[GCInputButtonA] != nil ? "hint" : "confirm"
-            }
-            if lower.contains("trigger") {
-                return profile.buttons[GCInputButtonA] != nil ? "back" : "play"
-            }
             return nil
         }
     }
@@ -245,6 +248,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
     private var embeddedServer: GDEmbeddedServer?
     private var serverStarting = false
     private var hostingActivity: NSObjectProtocol?
+    private var playingActivity: NSObjectProtocol?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         buildMenu()
@@ -265,6 +269,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
     func applicationWillTerminate(_ notification: Notification) {
         saveWindowState()
         if let hostingActivity { ProcessInfo.processInfo.endActivity(hostingActivity) }
+        if let playingActivity { ProcessInfo.processInfo.endActivity(playingActivity) }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -789,6 +794,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
                 strong ? .levelChange : .alignment,
                 performanceTime: .now
             )
+        } else if type == "table-visible" {
+            if body["visible"] as? Bool == true, playingActivity == nil {
+                playingActivity = ProcessInfo.processInfo.beginActivity(
+                    options: .idleSystemSleepDisabled, reason: "正在掼蛋牌桌上"
+                )
+            } else if body["visible"] as? Bool == false, let playingActivity {
+                ProcessInfo.processInfo.endActivity(playingActivity)
+                self.playingActivity = nil
+            }
         } else if type == "rescan" {
             hub.rescan()
         } else if type == "open-bluetooth" {
@@ -815,7 +829,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         serverStarting = true
         // 启动要等监听器就绪，最多几秒钟：放到后台去做，窗口不卡
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let server = GDEmbeddedServer(webRoot: webRoot)
+            let saveURL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+                .appendingPathComponent("Guandan", isDirectory: true)
+                .appendingPathComponent("Room.json")
+            let server = GDEmbeddedServer(webRoot: webRoot, saveURL: saveURL)
             do {
                 let info = try server.start()
                 DispatchQueue.main.async {

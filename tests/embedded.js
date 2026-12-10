@@ -53,18 +53,16 @@ async function main() {
   check(script.status === 200 && /javascript/.test(script.headers.get("content-type") || ""), "脚本文件的类型不对");
   check(script.headers.get("cache-control") === "no-cache", "脚本文件不该长期缓存");
   check((await script.text()).includes("GDEngine"), "脚本内容不对");
-  // 四套声音各 18 段，放在各自的文件夹里：都要能取到、类型都要对
+  // 童声一套 18 段（四家共用）：都要能取到、类型都要对
   let voiceFiles = 0;
   let voiceWhole = 0;
-  for (const set of ["v1", "v2", "v3", "v4"]) {
-    for (const key of ["pair", "triple", "fullhouse", "straight", "pairseq", "steel", "bomb", "straightflush", "jokerbomb", "pass", "pass2", "pass3", "beat", "tribute", "return", "anti", "first", "doubledown"]) {
-      const clip = await get(`/assets/voice/${set}/${key}-1.mp3`);
-      if (clip.status === 200 && /audio\/mpeg/.test(clip.headers.get("content-type") || "")) voiceFiles++;
-      if (Number(clip.headers.get("content-length")) > 1000) voiceWhole++;
-    }
+  for (const key of ["pair", "triple", "fullhouse", "straight", "pairseq", "steel", "bomb", "straightflush", "jokerbomb", "pass", "pass2", "pass3", "beat", "tribute", "return", "anti", "first", "doubledown"]) {
+    const clip = await get(`/assets/voice/${key}-1.mp3`);
+    if (clip.status === 200 && /audio\/mpeg/.test(clip.headers.get("content-type") || "")) voiceFiles++;
+    if (Number(clip.headers.get("content-length")) > 1000) voiceWhole++;
   }
-  check(voiceFiles === 72, `四套声音 72 段都要能取到（现在是 ${voiceFiles} 段）`);
-  check(voiceWhole === 72, `语音文件都应该是完整的（现在是 ${voiceWhole} 段）`);
+  check(voiceFiles === 18, `童声 18 段都要能取到（现在是 ${voiceFiles} 段）`);
+  check(voiceWhole === 18, `语音文件都应该是完整的（现在是 ${voiceWhole} 段）`);
   check((await get("/nope.js")).status === 404, "没有的文件应该回 404");
   const head = await new Promise((resolve, reject) => {
     const request = http.request({ host: "127.0.0.1", port: new URL(base).port, method: "HEAD", path: "/" }, (response) => {

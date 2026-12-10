@@ -196,9 +196,9 @@ async function main() {
     });
     await net.join({ name: "老张" });
     const result = await net.act({ type: "play", cards: ["c1"] });
-    check(result.ok === true && acts === 2, "没回音就补发一次；服务器说还没轮到，说明上一次已经成了");
-    check(await until(() => calls.some((call) => call.url.includes("/api/state?")), 1500), "顺手对齐一次牌桌");
-    check(result.ok && !/没发出去/.test(result.error || ""), "不报错");
+    check(!result.ok && acts === 2 && result.error === "还没轮到你", "补发被拒绝时保留真实错误");
+    const sent = calls.filter((call) => call.url.endsWith("/api/act"));
+    check(JSON.parse(sent[0].init.body).actionId && sent[0].init.body === sent[1].init.body, "补发复用操作编号");
   }
   {
     const { net, route } = setup();
@@ -210,7 +210,7 @@ async function main() {
     });
     await net.join({ name: "老张" });
     const both = await net.act({ type: "pass" });
-    check(both.ok === false && both.status === 0 && /再点一次/.test(both.error), "两次都没发出去：明明白白告诉玩家再点一次");
+    check(both.ok === false && both.status === 0 && /未能确认/.test(both.error), "两次都没回音时如实提示未确认");
     const third = await net.act({ type: "pass" });
     check(third.ok === true && acts === 3, "网络好了，再点一次就成");
   }

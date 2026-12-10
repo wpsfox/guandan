@@ -393,7 +393,7 @@
 
   function baseContext(game, seat, difficulty, leading) {
     const hand = game.players[seat].hand;
-    const opponents = game.players.filter((p) => p.team !== game.players[seat].team);
+    const opponents = game.players.filter((p) => p.team !== game.players[seat].team && p.hand.length > 0);
     const partner = game.players[(seat + 2) % 4];
     return {
       game,
@@ -586,8 +586,10 @@
     const partner = (seat + 2) % 4;
 
     let candidates = generateCandidates(hand, level, lastPlay);
+    const partnerLeading = !!lastPlay && lastPlayer === partner;
+    if (partnerLeading) candidates = candidates.filter((candidate) => !candidate.play.bomb);
 
-    // 能一把出完，尽量出完（即使是队友的牌，如果队友已经出完就更应该接）
+    // 普通牌能一把出完时可以接队友；炸弹留着压对手。
     if (candidates.length) {
       const finishers = finishingCandidates(candidates, hand.length);
       if (finishers.length) {
@@ -602,8 +604,37 @@
     }
 
     // 队友正在这一圈领先：一般不压队友
-    if (lastPlay && lastPlayer === partner) {
+    if (partnerLeading) {
       return { action: "pass", reason: "不压队友", thinkMs: thinkingDelay(difficulty) };
+    }
+
+    // 炸完只剩两张分开的单牌时，留炸弹接回出牌权。
+    const largestBomb = candidates.reduce((largest, candidate) =>
+      candidate.play.bomb && (!largest || candidate.cards.length > largest.cards.length) ? candidate : largest, null);
+    if (largestBomb && hand.length - largestBomb.cards.length === 2) {
+      const looseCards = hand.filter((card) => !largestBomb.ids.includes(card.id));
+      if (!E.parsePlay(looseCards, level)) {
+        const singles = generateCandidates(looseCards, level, lastPlay);
+        if (!lastPlay || singles.length) {
+          candidates = singles;
+        } else if (game.players[lastPlayer].hand.length > 2) {
+          return { action: "pass", reason: "留炸弹收回出牌权", thinkMs: thinkingDelay(difficulty) };
+        }
+      }
+    }
+
+    let next = E.nextSeat(seat);
+    while (next !== seat && !game.players[next].hand.length) next = E.nextSeat(next);
+    const nextOpponentHasOne = next !== seat && next !== partner && game.players[next].hand.length === 1;
+    if (nextOpponentHasOne && (!lastPlay || lastPlay.type === "single")) {
+      const combinations = lastPlay ? [] : candidates.filter((c) => c.play.type !== "single" && !c.play.bomb);
+      if (combinations.length) {
+        candidates = combinations;
+      } else {
+        const highest = candidates.reduce((best, candidate) =>
+          candidate.play.type === "single" && (!best || candidate.play.key > best.play.key) ? candidate : best, null);
+        if (highest) return { action: "play", cards: highest.ids, play: highest.play, thinkMs: thinkingDelay(difficulty) };
+      }
     }
 
     if (!lastPlay) {
@@ -630,6 +661,18 @@
       play: choice ? choice.play : undefined,
       thinkMs: thinkingDelay(difficulty),
     };
+  }
+
+  function applyTurn(game, seat, decision) {
+    if (decision?.action === "play" && decision.cards?.length) {
+      const result = game.play(seat, decision.cards);
+      if (result.ok) return result;
+    }
+    const passed = game.pass(seat);
+    if (passed.ok || game.trick?.lastPlay) return passed;
+    // 领出无法过牌。候选失效时以一张现有手牌继续。
+    const first = game.players[seat]?.hand[0];
+    return first ? game.play(seat, [first.id]) : passed;
   }
 
   function thinkingDelay(difficulty) {
@@ -677,6 +720,7 @@
     seatStyle,
     generateCandidates,
     chooseTurn,
+    applyTurn,
     suggestForHuman,
     getPlayableCandidates,
     splitHand,

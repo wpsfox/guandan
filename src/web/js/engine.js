@@ -249,14 +249,15 @@
     return TYPE_LABELS[t] || t;
   }
 
-  /**
-   * 解析一手牌。返回所有合法理解；若给了 lastPlay，只返回能压过它的理解。
-   * 未指定 lastPlay 时，默认取“最强理解”。
-   */
   function parsePlay(cards, level, lastPlay = null) {
-    if (!Array.isArray(cards) || cards.length === 0 || cards.length > 10) return null;
+    return playOptions(cards, level, lastPlay)[0] || null;
+  }
+
+  /** 从最强到最弱列出同一组牌可用的解释。 */
+  function playOptions(cards, level, lastPlay = null) {
+    if (!Array.isArray(cards) || cards.length === 0 || cards.length > 10) return [];
     const uniqueIds = new Set(cards.map((c) => c.id));
-    if (uniqueIds.size !== cards.length) return null;
+    if (uniqueIds.size !== cards.length) return [];
 
     const wildsAll = cards.filter((c) => isWild(c, level));
     const naturalsAll = cards.filter((c) => !isWild(c, level));
@@ -283,7 +284,7 @@
             note: "四王齐聚，天下无敌",
           })
         );
-        return chooseCandidate(candidates, lastPlay);
+        return orderedPlayOptions(candidates, lastPlay);
       }
     }
 
@@ -292,14 +293,14 @@
         const rank = jokerCards[0].rank;
         push(makePlay(TYPES.PAIR, cards, rankPower(rank, level), { mainRank: rank }));
       } else {
-        return null;
+        return [];
       }
     }
 
     if (cards.length === 1) {
       const c = cards[0];
       push(makePlay(TYPES.SINGLE, cards, rankPower(c.rank, level), { mainRank: c.rank }));
-      return chooseCandidate(candidates, lastPlay);
+      return orderedPlayOptions(candidates, lastPlay);
     }
 
     // 含王且不是王炸/王对子/带王的三带二，不能组成其它牌型
@@ -555,7 +556,16 @@
       }
     }
 
-    return chooseCandidate(candidates, lastPlay);
+    return orderedPlayOptions(candidates, lastPlay);
+  }
+
+  function orderedPlayOptions(candidates, lastPlay) {
+    const legal = lastPlay ? candidates.filter((play) => beats(play, lastPlay)) : candidates;
+    return legal.sort((a, b) => comparePlays(a, b)).reverse();
+  }
+
+  function playOptionId(play) {
+    return `${play.type}:${play.key}`;
   }
 
   function comparePlays(a, b) {
@@ -568,17 +578,6 @@
     }
     if (a.type !== b.type) return TYPE_STRENGTH[a.type] - TYPE_STRENGTH[b.type];
     return a.key - b.key;
-  }
-
-  function chooseCandidate(candidates, lastPlay) {
-    if (!candidates.length) return null;
-    let pool = candidates;
-    if (lastPlay) {
-      pool = candidates.filter((c) => beats(c, lastPlay));
-      if (!pool.length) return null;
-    }
-    pool.sort((a, b) => comparePlays(a, b));
-    return pool[pool.length - 1];
   }
 
   function beats(candidate, lastPlay) {
@@ -626,6 +625,15 @@
 
   function seatName(seat) {
     return SEAT_NAMES[seat] || `座位${seat}`;
+  }
+
+  /** 名字只留中文、字母、数字和几个符号，最多 8 个字。 */
+  function cleanName(raw) {
+    const text = String(raw == null ? "" : raw)
+      .replace(/[^\p{Script=Han}\p{L}\p{N} ·-]/gu, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    return Array.from(text).slice(0, 8).join("");
   }
 
   function displayNameForSeat(seat, options = {}) {
@@ -1039,7 +1047,7 @@
     }
 
     // ---------- 出牌 ----------
-    play(seat, cardIds) {
+    play(seat, cardIds, interpretation) {
       if (this.phase !== "playing") return { ok: false, error: "当前不在出牌阶段" };
       if (seat !== this.turn) return { ok: false, error: "还没轮到你出牌" };
       const player = this.players[seat];
@@ -1048,7 +1056,8 @@
       const cards = cardIds.map((id) => player.hand.find((c) => c.id === id));
       if (cards.some((c) => !c)) return { ok: false, error: "选牌无效" };
       const lastPlay = this.trick.lastPlay;
-      const play = parsePlay(cards, this.level, lastPlay);
+      const options = playOptions(cards, this.level, lastPlay);
+      const play = interpretation == null ? options[0] : options.find((candidate) => playOptionId(candidate) === interpretation);
       if (!play) {
         return {
           ok: false,
@@ -1063,7 +1072,7 @@
       player.hand = player.hand.filter((c) => !ids.has(c.id));
       this.playedCards.push(...cards);
       const seq = ++this.actionSeq;
-      // 是不是压着别人出的牌（语音要先说“管上”）；新一轮的领出不算
+      // 是不是压着别人出的牌；新一轮的领出不算
       const beat = !!this.trick.lastPlay && this.trick.lastPlayer !== seat;
       if (this.trick.lastPlay) {
         this.trick.previousPlay = this.trick.lastPlay;
@@ -1099,7 +1108,7 @@
 
       if (player.hand.length === 0) {
         this.finishPlayer(seat);
-        if (this.phase !== "playing") return { ok: true, play };
+        if (this.phase !== "playing") return { ok: true, play, beat };
       }
 
       const next = this.nextActiveSeat(seat);
@@ -1110,7 +1119,7 @@
       if (next === null) {
         this.endRoundByActivePlayers();
       }
-      return { ok: true, play, next };
+      return { ok: true, play, next, beat };
     }
 
     finishPlayer(seat) {
@@ -1524,6 +1533,8 @@
     sortHand,
     groupByRank,
     parsePlay,
+    playOptions,
+    playOptionId,
     comparePlays,
     beats,
     canPass,
@@ -1533,6 +1544,7 @@
     teamOfSeat,
     seatName,
     displayNameForSeat,
+    cleanName,
     demoCards,
     cardFromSpec,
     Game,

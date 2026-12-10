@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="color-scheme" content="dark" />
   <!-- 手机上“添加到主屏幕”以后，像 App 一样全屏打开 -->
   <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -68,7 +68,7 @@
               <span class="choice-arrow">→</span>
             </button>
             <button class="choice-card choice-new" id="start-tutorial-btn" type="button">
-              <span class="choice-kicker">3 分钟上手</span>
+              <span class="choice-kicker">从选牌学起</span>
               <span class="choice-title">我不会掼蛋</span>
               <span class="choice-desc">交互式教学 · 边玩边提示</span>
               <span class="choice-arrow">→</span>
@@ -187,10 +187,7 @@
             <p class="lobby-hint" id="lobby-wait-host" hidden>人都齐了以后，房主点“开始牌局”。</p>
           </div>
 
-          <div class="lobby-voice-pick" id="lobby-voice-pick" hidden>
-            <p class="lobby-hint">我的声音（每人一套）</p>
-            <div class="segmented" id="lobby-voices" role="radiogroup" aria-label="选择声音"></div>
-          </div>
+          <button class="link-btn" id="lobby-profile-btn" type="button" hidden>修改名字和头像</button>
           <button class="link-btn lobby-leave" id="lobby-leave-btn" type="button" hidden>离开房间</button>
         </div>
       </main>
@@ -221,7 +218,12 @@
           <button class="round-btn" id="game-rules-btn" type="button" title="规则">规则</button>
           <button class="round-btn" id="flush-btn" type="button" title="找出手里的一组同花顺，整组移到手牌最左边并选中；再按一次换下一组（F）">同花顺</button>
           <button class="round-btn icon-only" id="sort-btn" type="button" title="切换理牌方式（S）" aria-label="切换理牌方式">
-            <svg class="sort-icon" viewBox="0 0 16 16" aria-hidden="true">
+            <svg class="sort-icon sort-icon-stack" viewBox="0 0 16 16" aria-hidden="true">
+              <rect x="2.4" y="6.6" width="8.2" height="6.4" rx="1.3" />
+              <rect x="4.4" y="4" width="8.2" height="6.4" rx="1.3" />
+              <rect x="6.4" y="1.4" width="8.2" height="6.4" rx="1.3" />
+            </svg>
+            <svg class="sort-icon sort-icon-list" viewBox="0 0 16 16" aria-hidden="true">
               <path d="M5.5 13V3.2M5.5 3.2 3 5.7M5.5 3.2 8 5.7M10.5 3v9.8M10.5 12.8 8 10.3M10.5 12.8 13 10.3" />
             </svg>
           </button>
@@ -270,6 +272,7 @@
         <div class="own-area" id="own-area">
           <div class="play-actions" id="play-actions">
             <div class="action-buttons">
+              <select id="play-interpretation" class="table-btn" aria-label="选择逢人配的牌型" hidden></select>
               <button class="table-btn ghost" id="clear-btn" type="button"><small id="clear-key">L</small> 清空</button>
               <button class="table-btn pass" id="pass-btn" type="button"><small id="pass-key">B</small> 不出</button>
               <button class="table-btn ghost" id="hint-btn" type="button"><small id="hint-key">Y</small><span id="hint-text">提示</span></button>
@@ -282,6 +285,11 @@
         </div>
       </main>
     </section>
+  </div>
+
+  <div class="net-banner room-pause-banner" id="room-pause-banner" role="status" hidden>
+    <span>牌局已暂停</span>
+    <button class="mini-gold-btn" id="room-resume-btn" type="button" hidden>继续牌局</button>
   </div>
 
   <!-- ============================ 通用浮层 ============================ -->
@@ -310,17 +318,17 @@
         <header class="tutorial-head">
           <div class="tutorial-brand">
             <span class="brand-seal small">掼</span>
-            <div><b>三分钟上手</b><small>掼蛋交互教学</small></div>
+            <div><b>掼蛋入门</b><small>选牌、出牌和不出</small></div>
           </div>
           <div class="tutorial-progress-wrap">
             <div class="tutorial-progress"><span id="tutorial-progress-fill"></span></div>
-            <span id="tutorial-progress-text">1 / 8</span>
+            <span id="tutorial-progress-text">1 / 9</span>
           </div>
           <button class="close-btn" id="tutorial-close-btn" type="button" aria-label="关闭教学">✕</button>
         </header>
         <div class="tutorial-main">
           <div class="tutorial-copy">
-            <p class="eyebrow small" id="tutorial-kicker">LESSON 01</p>
+            <p class="eyebrow small" id="tutorial-kicker">熟悉牌桌</p>
             <h2 id="tutorial-title">四个人，两支队</h2>
             <div class="tutorial-body" id="tutorial-body"></div>
             <div class="tutorial-feedback" id="tutorial-feedback"></div>
@@ -336,7 +344,10 @@
         <footer class="tutorial-foot">
           <button class="table-btn ghost" id="tutorial-back-btn" type="button">上一步</button>
           <div class="tutorial-dots" id="tutorial-dots"></div>
-          <button class="table-btn primary" id="tutorial-next-btn" type="button">下一步</button>
+          <div class="tutorial-nav">
+            <button class="table-btn ghost" id="tutorial-practice-btn" type="button" hidden>先打练习局</button>
+            <button class="table-btn primary" id="tutorial-next-btn" type="button">下一步</button>
+          </div>
         </footer>
       </div>
     </div>
@@ -398,6 +409,7 @@
           <button class="menu-row" id="menu-rules-btn" type="button"><span>查看规则</span><small>R</small></button>
           <button class="menu-row" id="menu-pair-btn" type="button"><span>连接手柄</span><small>Joy-Con / Pro / 蓝牙手柄</small></button>
           <button class="menu-row" id="menu-help-btn" type="button"><span>操作说明</span><small>键盘 / Joy-Con</small></button>
+          <button class="menu-row" id="menu-room-pause-btn" type="button" hidden><span>暂停房间</span></button>
           <button class="menu-row" id="menu-auto-btn" type="button" hidden><span>让电脑替我打</span><small id="menu-auto-state">关</small></button>
           <button class="menu-row" id="menu-fullscreen-btn" type="button" hidden><span id="menu-fullscreen-label">全屏</span><small>没有地址栏</small></button>
           <button class="menu-row" id="menu-sound-btn" type="button"><span>声音</span><small id="menu-sound-state">开</small></button>
@@ -530,8 +542,15 @@
           <button class="close-btn" id="settings-close-btn" type="button" aria-label="关闭">✕</button>
         </header>
         <div class="settings-body" id="settings-body">
+          <div class="setting-row">
+            <label class="setting-copy" for="profile-name"><b>我的名字</b><span>最多 8 个字</span></label>
+            <form class="profile-name-form" id="profile-form">
+              <input class="text-input" id="profile-name" type="text" maxlength="8" autocomplete="off" placeholder="输入名字" />
+              <button class="mini-gold-btn" type="submit">保存名字</button>
+            </form>
+          </div>
           <div class="setting-row setting-row-avatar">
-            <div class="setting-copy"><b>我的头像</b><span>点一下更换；三个电脑玩家的头像每场随机</span></div>
+            <div class="setting-copy"><b>我的头像</b><span>点一下更换头像</span></div>
             <div class="avatar-picker" id="avatar-picker" role="radiogroup" aria-label="选择我的头像"></div>
           </div>
           <div class="setting-row">
@@ -578,11 +597,11 @@
             </div>
           </div>
           <div class="setting-row">
-            <div class="setting-copy"><b>理牌方式</b><span>智能：能凑成一组的牌放在一起；也可以按点数、花色排</span></div>
+            <div class="setting-copy"><b>理牌方式</b><span>立体：同点数叠成一列，横着拖选一片、竖着拖选一列；也可以按组合、按点数排</span></div>
             <div class="segmented setting-seg" data-setting="sortMode">
+              <button data-value="stack" type="button">立体</button>
               <button data-value="smart" type="button">智能</button>
               <button data-value="rank" type="button">按点数</button>
-              <button data-value="suit" type="button">按花色</button>
             </div>
           </div>
         </div>

@@ -15,6 +15,14 @@
 
   function createHost(options = {}) {
     const table = options.table || new T.Table(options);
+    const actionReceipts = new WeakMap();
+    // 一次请求或一次计时推进结束后再保存，避免保存到操作中间。
+    let storedVersion = table.version;
+    function persist() {
+      if (!options.onSave || storedVersion === table.version) return;
+      options.onSave(table.snapshot());
+      storedVersion = table.version;
+    }
     const ok = (body) => ({ status: 200, body });
     const fail = (status, error) => ({ status, body: { error } });
 
@@ -46,8 +54,24 @@
       const me = auth(id, token, back);
       if (!me) return fail(403, "seat-lost");
       if (pathname === "/api/act" && method === "POST") {
+        const actionId = source.actionId;
+        let receipts;
+        if (typeof actionId === "string" && actionId.length <= 80) {
+          let session = actionReceipts.get(me);
+          if (session?.id !== id) {
+            session = { id, receipts: new Map() };
+            actionReceipts.set(me, session);
+          }
+          receipts = session.receipts;
+          if (receipts.has(actionId)) return receipts.get(actionId);
+        }
         const result = table.act(id, source.action);
-        return result.ok ? ok({ ok: true, version: table.version }) : fail(409, result.error || "现在不能这样做");
+        const response = result.ok ? ok({ ...result, version: table.version }) : fail(409, result.error || "现在不能这样做");
+        if (receipts) {
+          receipts.set(actionId, response);
+          if (receipts.size > 32) receipts.delete(receipts.keys().next().value);
+        }
+        return response;
       }
       if (pathname === "/api/bye" && method === "POST") {
         table.bye(id); // 牌局里马上按掉线处理；大厅里座位先留几秒（见 Table.bye）
@@ -93,12 +117,18 @@
 
     return {
       table,
-      handle,
+      handle(method, path, body) {
+        const response = handle(method, path, body);
+        persist();
+        return response;
+      },
       poll,
       pollReady,
       pollBody,
       tick(now) {
-        return table.tick(now);
+        const dirty = table.tick(now);
+        persist();
+        return dirty;
       },
       get version() {
         return table.version;

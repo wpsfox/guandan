@@ -503,7 +503,13 @@
       return job;
     }
     const ctx = buildContext(game, seat);
+    const key = `${game.handNumber}:${game.actionSeq}:${seat}`;
     const candidates = AI.generateCandidates(ctx.hand, ctx.level, ctx.lastPlay);
+    if (ctx.canPass && candidates.length === 0) {
+      job.done = true;
+      job.result = { ...finishOptions([], ctx, key, false), forcedPass: true };
+      return job;
+    }
     if (ctx.partnerLeading) ctx.partnerHold = holdFor(ctx.lastPlay, ctx);
     const rank = ctx.leading
       ? (ev) => scoreLead(ev, ctx)
@@ -561,7 +567,6 @@
     }
     options.sort((a, b) => b.score - a.score);
 
-    const key = `${game.handNumber}:${game.actionSeq}:${seat}`;
     const simulated =
       cfg.simulate &&
       !ctx.noCandidates &&

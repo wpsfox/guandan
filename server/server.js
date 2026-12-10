@@ -4,7 +4,7 @@
    做两件事：
    1. 把游戏网页发给来访问的手机、电脑；
    2. 提供房间接口（见 src/web/js/host.js），并定时让牌桌往前走。
-   用法：node server/server.js [--port 5278] [--code 7K3M] [--difficulty standard]
+   用法：node server/server.js [--port 5278] [--code 7K3M] [--difficulty standard] [--save /path/to/room.json]
    App 里的内置服务器做的是同样的事，只是外壳用的是 Swift。
    ========================================================= */
 "use strict";
@@ -83,8 +83,31 @@ function lanAddresses() {
  * 返回 Promise<server>，server.port / server.urls 可以用来显示地址。
  */
 function startServer(options = {}) {
-  const host = H.createHost({ table: options.table, code: options.code, difficulty: options.difficulty });
   const webRoot = options.webRoot || WEB_ROOT;
+  const saveFile = options.saveFile && path.resolve(options.saveFile);
+  if (saveFile && (saveFile === path.resolve(webRoot) || saveFile.startsWith(path.resolve(webRoot) + path.sep))) {
+    return Promise.reject(new Error("联机存档必须放在网页目录之外"));
+  }
+  let snapshot;
+  if (saveFile && fs.existsSync(saveFile)) {
+    try {
+      snapshot = JSON.parse(fs.readFileSync(saveFile, "utf8"));
+    } catch (error) {
+      console.warn("无法读取联机存档，将打开新房间：", error.message);
+    }
+  }
+  const host = H.createHost({
+    table: options.table, code: options.code, difficulty: options.difficulty, snapshot,
+    onSave: saveFile ? (state) => {
+      const pending = `${saveFile}.${process.pid}.tmp`;
+      try {
+        fs.writeFileSync(pending, JSON.stringify(state), { mode: 0o600 });
+        fs.renameSync(pending, saveFile);
+      } catch (error) {
+        console.warn("联机存档写入失败：", error.message);
+      }
+    } : null,
+  });
   const pollWait = options.pollWait || POLL_WAIT;
   const pending = new Set(); // 压着的轮询请求
 
@@ -258,6 +281,7 @@ function parseArgs(argv) {
     if (arg === "--port") out.port = Number(argv[++i]);
     else if (arg === "--code") out.code = String(argv[++i] || "").toUpperCase();
     else if (arg === "--difficulty") out.difficulty = argv[++i];
+    else if (arg === "--save") out.saveFile = argv[++i];
   }
   return out;
 }

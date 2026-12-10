@@ -341,11 +341,66 @@
     return { cards: flat, groups: result, hands };
   }
 
+  /** 同一点的牌叠成一列时，列里的先后：逢人配最先（露在最前面），其余按花色、副数。 */
+  function stackOrder(cards, level) {
+    return cards.slice().sort((a, b) => {
+      const wa = E.isWild(a, level) ? 0 : 1;
+      const wb = E.isWild(b, level) ? 0 : 1;
+      if (wa !== wb) return wa - wb;
+      if (a.suit !== b.suit) return (SUIT_ORDER[a.suit] ?? 9) - (SUIT_ORDER[b.suit] ?? 9);
+      return a.deck - b.deck;
+    });
+  }
+
+  /**
+   * 立体理牌：同点数的牌叠成一列，列从小到大（自然点数，级牌不提前）排开。
+   * 一列最多 maxLayers 张；超过就均匀分成几列（一手最多 8 张同点，会拆成两列）。
+   * 返回 { cards, columns: [{ rank, ids }], maxLayers }：
+   *   cards 是摆好的顺序（一列接一列，列内从“最前面那张”往后），UI 直接照这个顺序排。
+   */
+  function stackSort(cards, level, maxLayers = 4) {
+    const cap = Math.max(1, Math.floor(maxLayers) || 4);
+    const groups = new Map();
+    for (const card of cards) {
+      if (!groups.has(card.rank)) groups.set(card.rank, []);
+      groups.get(card.rank).push(card);
+    }
+    // 自然点数从大到小：大王、小王、A、K……2（级牌留在自己点数那一列，用“级”角标认）
+    const order = Array.from(groups.keys()).sort((a, b) => b - a);
+    const columns = [];
+    for (const rank of order) {
+      const members = stackOrder(groups.get(rank), level);
+      // 张数多就均分成几列，别让某一列特别高
+      const columnCount = Math.ceil(members.length / cap);
+      const base = Math.floor(members.length / columnCount);
+      const extra = members.length % columnCount;
+      let start = 0;
+      for (let index = 0; index < columnCount; index++) {
+        const size = base + (index < extra ? 1 : 0);
+        const column = members.slice(start, start + size);
+        start += size;
+        columns.push({ rank, ids: column.map((card) => card.id), cards: column });
+      }
+    }
+    const flat = [];
+    let layers = 0;
+    for (const column of columns) {
+      flat.push(...column.cards);
+      layers = Math.max(layers, column.cards.length);
+    }
+    return {
+      cards: flat,
+      columns: columns.map(({ rank, ids }) => ({ rank, ids })),
+      maxLayers: layers,
+    };
+  }
+
   return {
     CATEGORY,
     decompose,
     smartSort,
     solveCounts,
     sortCardsDesc,
+    stackSort,
   };
 });

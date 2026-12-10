@@ -772,10 +772,6 @@ input, textarea { font: inherit; }
 
 .playing-card.red { color: var(--red-suit); }
 
-.big-hand .playing-card:hover { transform: translateY(calc(var(--arc-y, 0px) - 10px)); }
-/* 选中的牌始终抬着：鼠标移过时不跟着上面的 hover 规则往下掉 */
-.big-hand .playing-card.is-selected,
-.big-hand .playing-card.is-selected:hover { transform: translateY(calc(var(--arc-y, 0px) - 30px)); }
 .playing-card.is-selected {
   transform: translateY(calc(var(--arc-y, 0px) - 30px));
   box-shadow:
@@ -1503,6 +1499,18 @@ input, textarea { font: inherit; }
 
 .play-actions.is-visible { opacity: 1; transform: none; pointer-events: auto; }
 
+/* 刚点完「出牌」/「不出」：按钮行先别收，字换成“已出 · 对子”，变色表示这一手已经打出去了 */
+.play-actions.is-echo { opacity: 1; transform: none; pointer-events: none; }
+.play-actions.is-echo .table-btn { opacity: 1; cursor: default; }
+.play-actions.is-echo .table-btn:disabled { opacity: 0.78; }
+.play-actions.is-echo .table-btn.primary {
+  color: #6d5526;
+  background: linear-gradient(135deg, rgba(243, 224, 176, 0.62), rgba(188, 143, 66, 0.5));
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+.play-actions.is-echo .table-btn.ghost,
+.play-actions.is-echo .table-btn.pass { color: rgba(240, 231, 208, 0.42); }
+
 .action-buttons { display: flex; align-items: center; justify-content: center; gap: 10px; }
 
 .hand-scroll { flex: 1 1 auto; min-height: 0; display: flex; align-items: flex-end; justify-content: center; overflow: visible; }
@@ -1830,6 +1838,7 @@ input, textarea { font: inherit; }
 .demo-seat .team-line { position: absolute; left: 50%; top: 50%; width: 28%; height: 1px; background: linear-gradient(90deg, rgba(216, 181, 109, 0.2), transparent); transform-origin: left; }
 .demo-seat .demo-badge { margin-left: auto; font-size: 7px; letter-spacing: 0.1em; padding: 2px 4px; border: 1px solid rgba(216, 181, 109, 0.26); border-radius: 3px; color: var(--gold-300); }
 
+.tutorial-nav { display: flex; gap: 8px; }
 .tutorial-foot { flex: 0 0 82px; display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 0 clamp(22px, 4vw, 58px); border-top: 1px solid rgba(216, 181, 109, 0.12); }
 .tutorial-dots { display: flex; align-items: center; gap: 6px; }
 .tutorial-dots i { width: 5px; height: 5px; border-radius: 50%; background: rgba(216, 181, 109, 0.2); transition: 0.25s; }
@@ -2778,7 +2787,9 @@ body.font-large .round-title { font-size: 20px; }
 body.font-large .card-count { font-size: 28px; }
 body.font-large .card-count small { font-size: 12px; }
 body.font-large .pass-bubble { font-size: 15px; }
-body.font-large .table-btn { font-size: 13px; }
+body.font-large .table-btn { font-size: 15px; }
+body.font-large .seat-name { font-size: 14px; }
+body.font-large .team-copy small { font-size: 12px; }
 body.font-large .trick-cards .playing-card .pc-corner b { font-size: calc(var(--card-w) * 0.36); }
 body.font-large .trick-cards .playing-card .pc-corner i { font-size: calc(var(--card-w) * 0.22); }
 body.font-large .history-copy span { font-size: 11px; }
@@ -3166,6 +3177,69 @@ body.font-large .setting-copy span { font-size: 11px; }
 /* 智能理牌：每组的第一张左边有一道柔和的阴影，组和组之间分得清 */
 .big-hand .playing-card.is-group-start { filter: drop-shadow(-8px 0 7px rgba(0, 0, 0, 0.55)); }
 
+/* ============================ 立体理牌 ============================ */
+/* 同点数的牌叠成一列：列内往上错开，露出每张的点数和花色；
+   列与列往右错开，右边一列压住左边一列，整体像一堵斜着的牌墙。
+   位置、大小和 z 序由 layoutStackHand() 算，这里只管字体、选中态和牌面细节。 */
+#sort-btn .sort-icon-stack { display: none; }
+#sort-btn[data-mode="stack"] .sort-icon-stack { display: block; }
+#sort-btn[data-mode="stack"] .sort-icon-list { display: none; }
+
+.big-hand.is-stack { padding-top: 0; height: auto; align-items: flex-end; }
+.big-hand.is-stack .playing-card {
+  border-radius: 7px;
+  box-shadow:
+    -1px -1px 0 rgba(0, 0, 0, 0.32),
+    0 5px 12px rgba(0, 0, 0, 0.3),
+    inset 0 0 0 1px rgba(125, 94, 38, 0.16);
+}
+.big-hand.is-stack .playing-card .pc-corner.tl { left: calc(var(--card-w) * 0.055); top: calc(var(--card-w) * 0.045); }
+.big-hand.is-stack .playing-card .pc-corner b { font-size: calc(var(--card-w) * 0.24); }
+.big-hand.is-stack .playing-card .pc-corner i { font-size: calc(var(--card-w) * 0.13); margin-top: 1px; }
+.big-hand.is-stack .playing-card .pc-center { font-size: calc(var(--card-w) * 0.38); top: 62%; }
+.big-hand.is-stack .playing-card .pc-badge {
+  right: calc(var(--card-w) * 0.05);
+  top: calc(var(--card-w) * 0.04);
+  min-width: calc(var(--card-w) * 0.18);
+  height: calc(var(--card-w) * 0.18);
+  font-size: calc(var(--card-w) * 0.09);
+  border-radius: 3px;
+}
+.big-hand.is-stack .playing-card.joker .pc-corner b { font-size: calc(var(--card-w) * 0.19); }
+.big-hand.is-stack .playing-card.joker .pc-corner i { font-size: calc(var(--card-w) * 0.13); }
+.big-hand.is-stack .playing-card.joker .pc-corner.tl { left: calc(var(--card-w) * 0.075); top: calc(var(--card-w) * 0.065); }
+.big-hand.is-stack .playing-card::after { display: none; }
+.big-hand.is-stack .playing-card.is-selected {
+  transform: translateY(calc(var(--arc-y, 0px) - 12px)) scale(1.035);
+  box-shadow:
+    0 0 0 2px rgba(232, 205, 142, 0.95),
+    0 20px 36px rgba(0, 0, 0, 0.4),
+    0 0 24px rgba(216, 181, 109, 0.3);
+}
+.big-hand.is-stack .playing-card.is-hint {
+  box-shadow:
+    0 0 0 2px rgba(115, 230, 185, 0.85),
+    0 18px 32px rgba(0, 0, 0, 0.36),
+    0 0 22px rgba(115, 230, 185, 0.28);
+}
+/* 立体布局里不要再靠 z-index 把某一张顶上来：那会盖住右边一列，把“墙”的层次弄乱。
+   悬停只加一点亮度，键盘光标只往上抬一点、靠描边认。 */
+.big-hand.is-stack .playing-card:hover { filter: brightness(1.05); }
+.big-hand.is-stack .playing-card.is-focus { transform: translateY(calc(var(--arc-y, 0px) - 8px)); }
+/* 「同花顺」自动选中那一组时，立体布局里不挪牌，只描边 */
+.big-hand.is-stack .playing-card.is-flush { box-shadow: 0 0 0 2px rgba(232, 205, 142, 0.9), 0 8px 18px rgba(0, 0, 0, 0.35); }
+
+/* 立体理牌会把出牌按钮上方留出空间，中间那手牌相应往上收一点，矮窗口别顶到 */
+.game-screen.is-stack-mode .trick-zone { transition: top 0.25s var(--ease-out); }
+
+@media (max-height: 520px) and (max-width: 1000px) {
+  .game-screen.is-stack-mode .trick-cards .playing-card {
+    --trick-card-w: 54px;
+    --trick-card-h: 76px;
+  }
+  .game-screen.is-stack-mode .trick-cards { --trick-gap: 5px; }
+}
+
 /* ============================ 联机 ============================ */
 /* 首页第三张卡片“联机对局”：横跨一整行，比上面两张矮 */
 .start-choices.has-online { max-width: 760px; }
@@ -3358,9 +3432,6 @@ body.font-large .setting-copy span { font-size: 11px; }
 .lobby-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .lobby-leave { align-self: center; }
 /* 大厅里选声音 */
-.lobby-voice-pick { display: flex; flex-direction: column; align-items: center; gap: 6px; }
-.lobby-voice-pick[hidden] { display: none; }
-.lobby-voice-pick .segmented button:disabled { opacity: 0.35; cursor: not-allowed; }
 /* 右边一栏（入座表单 / 开局按钮 / 离开）：电脑上和原来一样是一列 */
 .lobby-side { width: min(420px, 100%); display: flex; flex-direction: column; gap: 12px; }
 .join-modal .text-input { margin-top: 16px; }
@@ -3841,4 +3912,31 @@ body.is-phone .lobby-fullscreen {
   .install-icon { grid-row: auto; }
   .install-modal .mini-gold-btn { height: 42px; }
   .lobby-top .lobby-fullscreen { height: 30px; }
+}
+
+
+.profile-name-form {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+}
+
+.profile-name-form .text-input { min-width: 0; }
+.profile-name-form button { white-space: nowrap; }
+
+
+.room-pause-banner {
+  position: fixed;
+  z-index: 170;
+  animation: none;
+}
+
+.room-pause-banner button { margin-left: 8px; }
+#play-interpretation { max-width: min(26vw, 180px); }
+#play-interpretation option { background: #0b2e24; color: #fff; }
+
+
+@media (min-width: 1000px) and (min-height: 620px) {
+  body.font-large .game-screen { padding: 16px 24px; }
+  body.font-large .own-area { padding-bottom: 18px; }
 }

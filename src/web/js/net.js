@@ -201,10 +201,10 @@
       const payload = {
         name: info.name,
         avatar: info.avatar,
+        seat: info.seat,
         id: info.fresh ? null : saved && saved.id,
         token: info.fresh ? null : saved && saved.token,
       };
-      if (info.voice) payload.voice = info.voice; // 想用哪套声音（服务器已经记着的，不传就沿用）
       const result = await net.request("POST", "/api/join", withBack(payload));
       const data = result.json || {};
       if (!result.ok || !data.joined) {
@@ -219,9 +219,8 @@
       all[net.base] = {
         id: net.id,
         token: net.token,
-        name: info.name,
-        avatar: info.avatar,
-        voice: info.voice || (saved && saved.voice) || null,
+        name: data.view.me?.name ?? info.name,
+        avatar: data.view.me?.avatar ?? info.avatar,
       };
       storeSaved(all);
       return { ok: true, joined: data.joined, view: data.view };
@@ -236,31 +235,25 @@
       storeSaved(all);
     };
 
-    /**
-     * 发一个操作。网络抖了一下（请求发出去没回音）就补发一次。
-     * 出牌、不出这类“用掉一次出牌权”的操作，补发时服务器说“还没轮到你”，说明上一次其实已经成了。
-     */
+    // 同一次操作补发时使用同一个编号；只有服务器能确认它是否已经执行。
+    const actionPrefix = Date.now().toString(36) + Math.random().toString(36).slice(2);
+    let actionSerial = 0;
     net.act = async (action) => {
       if (!net.id) return { ok: false, error: "还没有入座" };
-      const send = () => net.request("POST", "/api/act", withBack({ id: net.id, token: net.token, action }));
+      const payload = { id: net.id, token: net.token, action, actionId: actionPrefix + "-" + ++actionSerial };
+      const send = () => net.request("POST", "/api/act", withBack(payload));
       let result = await send();
       if (result.status === 0 && !result.manual) {
-        const what = action && action.type === "play" ? "出牌" : action && action.type === "pass" ? "不出" : "操作";
+        const what = action?.type === "play" ? "出牌" : action?.type === "pass" ? "不出" : "操作";
         note(`发“${what}”时${result.timedOut ? "等不到回音" : "没发出去"}，补发一次`);
         await sleep(timing.actRetryMs);
         if (net.stopped) return { ok: false, error: "连接已经断开" };
         result = await send();
-        if (result.status === 0) return { ok: false, status: 0, error: "网络不好，没发出去。请再点一次" };
-        const takesTurn = action && (action.type === "play" || action.type === "pass" || action.type === "return");
-        if (takesTurn && result.status === 409) {
-          note("补发时服务器说还没轮到：上一次其实已经成了");
-          net.refresh();
-          return { ok: true };
-        }
+        if (result.status === 0) return { ok: false, status: 0, error: "网络不好，未能确认操作结果" };
       }
       if (result.status !== 0) setStatus(true);
       return result.ok && result.json && result.json.ok
-        ? { ok: true }
+        ? result.json
         : { ok: false, status: result.status, error: (result.json && result.json.error) || "服务器没有接受这个操作" };
     };
 

@@ -118,6 +118,7 @@ final class GDEmbeddedServer {
     private let queue = DispatchQueue(label: "guandan.embedded-server")
     private let webRoot: URL
     private let pollWait: TimeInterval
+    private let saveURL: URL?
 
     private var listener: NWListener?
     private var tickTimer: DispatchSourceTimer?
@@ -133,9 +134,10 @@ final class GDEmbeddedServer {
     private var fnTick: JSValue?
     private var currentInfo: Info?
 
-    init(webRoot: URL, pollWait: TimeInterval = 8) {
+    init(webRoot: URL, pollWait: TimeInterval = 8, saveURL: URL? = nil) {
         self.webRoot = webRoot.standardizedFileURL
         self.pollWait = pollWait
+        self.saveURL = saveURL
     }
 
     /// 已经启动的话就是当前的房间信息
@@ -213,10 +215,30 @@ final class GDEmbeddedServer {
             }
         }
         context.setObject(urls, forKeyedSubscript: "GD_URLS" as NSString)
+        let saved = saveURL.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? "null"
+        context.setObject(saved, forKeyedSubscript: "GD_SAVED" as NSString)
+        let save: @convention(block) (String) -> Void = { [saveURL] json in
+            guard let saveURL else { return }
+            do {
+                try FileManager.default.createDirectory(at: saveURL.deletingLastPathComponent(),
+                                                       withIntermediateDirectories: true)
+                try Data(json.utf8).write(to: saveURL, options: .atomic)
+                try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: saveURL.path)
+            } catch {
+                NSLog("[Guandan] 无法保存联机牌局：%@", error.localizedDescription)
+            }
+        }
+        context.setObject(saveURL != nil, forKeyedSubscript: "GD_SAVE_ENABLED" as NSString)
+        context.setObject(save, forKeyedSubscript: "GD_SAVE" as NSString)
         context.evaluateScript(
             """
             (function () {
-              const host = GDHost.createHost({});
+              let snapshot = null;
+              try { snapshot = JSON.parse(GD_SAVED); } catch (_) {}
+              const host = GDHost.createHost({
+                snapshot,
+                onSave: GD_SAVE_ENABLED ? (state) => GD_SAVE(JSON.stringify(state)) : null
+              });
               // 把局域网网址告诉页面：大厅里要显示给手机用
               globalThis.__gdHandle = function (method, path, body) {
                 const out = host.handle(method, path, body);
