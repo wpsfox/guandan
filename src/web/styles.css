@@ -861,23 +861,30 @@ input, textarea { font: inherit; }
 }
 
 /* 大小王：真实扑克牌的牌面照片（CC0，来源见 assets/joker-source.txt）。
-   上层奶色渐变和其它牌一样，用正片叠底盖在照片上，色调就统一了。 */
+   牌面单独放一层 .pc-art，不用 background-blend-mode（老手机浏览器不支持时整张照片会不见，
+   只剩“大王”两个字）；上面罩一层很淡的奶色渐变，和别的牌色调统一。 */
 .playing-card.joker {
-  background-image:
-    linear-gradient(155deg, #fffdf7 0%, #f7efdd 62%, #eadfc6 100%),
-    url("assets/joker-big.png");
-  background-size: auto, 100% 100%;
-  background-position: center;
-  background-repeat: no-repeat;
-  background-blend-mode: multiply, normal;
   color: var(--black-suit);
   border-color: rgba(216, 181, 109, 0.46);
 }
-.playing-card.joker.small {
-  background-image:
-    linear-gradient(155deg, #fffdf7 0%, #f7efdd 62%, #eadfc6 100%),
-    url("assets/joker-small.png");
+.playing-card .pc-art {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background-position: center;
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+  pointer-events: none;
 }
+.playing-card .pc-art::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(155deg, rgba(255, 253, 247, 0.1), rgba(247, 239, 221, 0.16) 62%, rgba(234, 223, 198, 0.22));
+}
+.playing-card .pc-art.big { background-image: url("assets/joker-big.png"); }
+.playing-card .pc-art.small { background-image: url("assets/joker-small.png"); }
 
 .playing-card.joker::before { border-color: rgba(160, 121, 48, 0.16); }
 .playing-card.joker::after { border-color: rgba(160, 121, 48, 0.38); }
@@ -961,6 +968,26 @@ input, textarea { font: inherit; }
 .mini-card i { display: block; font-style: normal; font-size: 11px; margin-top: 1px; }
 .mini-card.red { color: var(--red-suit); }
 .mini-card.joker { background: linear-gradient(155deg, #fffdf7, #f0e6d1); color: var(--black-suit); border-color: rgba(216, 181, 109, 0.45); }
+/* 小牌里的大小王也给个牌面，别只剩两个字（手机上出过的牌、剩牌、明牌都会用到小牌） */
+.mini-card .mini-art {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background-position: center;
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+  pointer-events: none;
+  opacity: 0.92;
+}
+.mini-card .mini-art::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(155deg, rgba(255, 253, 247, 0.2), rgba(247, 239, 221, 0.28) 62%, rgba(234, 223, 198, 0.34));
+}
+.mini-card .mini-art.big { background-image: url("assets/joker-big.png"); }
+.mini-card .mini-art.small { background-image: url("assets/joker-small.png"); }
 .mini-card.joker.big { color: var(--red-suit); }
 .mini-card.joker b { font-family: var(--font-card); font-size: 16px; letter-spacing: -0.04em; }
 .mini-card.joker i { font-family: var(--font-card); font-size: 11px; }
@@ -3228,7 +3255,13 @@ body.font-large .setting-copy span { font-size: 11px; }
 /* 立体布局里不要再靠 z-index 把某一张顶上来：那会盖住右边一列，把“墙”的层次弄乱。
    悬停只加一点亮度，键盘光标只往上抬一点、靠描边认。 */
 .big-hand.is-stack .playing-card:hover { filter: brightness(1.05); }
-.big-hand.is-stack .playing-card.is-focus { transform: translateY(calc(var(--arc-y, 0px) - 8px)); }
+/* 光标（键盘/手柄）只描边不抬牌：以前抬 8px，会让一张没被选中的牌一直“高一点”，
+   和别的牌对不齐；选中另有上浮和金边。 */
+.big-hand.is-stack .playing-card.is-focus:not(.is-selected) {
+  box-shadow:
+    0 0 0 2px rgba(255, 226, 156, 0.92),
+    0 8px 20px rgba(0, 0, 0, 0.32);
+}
 /* 「同花顺」自动选中那一组时，立体布局里不挪牌，只描边 */
 .big-hand.is-stack .playing-card.is-flush { box-shadow: 0 0 0 2px rgba(232, 205, 142, 0.9), 0 8px 18px rgba(0, 0, 0, 0.35); }
 

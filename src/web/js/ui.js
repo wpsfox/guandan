@@ -741,6 +741,11 @@
     const badge = wildBadgeText(card, play, level);
     const label = joker ? (card.rank === 17 ? "大" : "小") : E.rankLabel(card.rank);
     const suit = joker ? "王" : E.SUIT_MAP[card.suit]?.symbol || "";
+    // 大小王：牌面图片单独放一层（不靠 background-blend-mode，老手机浏览器也能显示），
+    // 上面罩一层很淡的奶色，和别的牌色调一致；左上角的“大王/小王”照旧。
+    const art = joker
+      ? `<span class="pc-art ${card.rank === 17 ? "big" : "small"}" aria-hidden="true"></span>`
+      : "";
     const corner = joker
       ? `<span class="pc-corner tl"><b>${label}</b><i>王</i></span>`
       : `<span class="pc-corner tl"><b>${escapeHTML(label)}</b><i>${suit}</i></span><span class="pc-center">${suit}</span><span class="pc-corner br"><b>${escapeHTML(label)}</b><i>${suit}</i></span>`;
@@ -764,7 +769,7 @@
       : "";
     return {
       cls,
-      html: `${edge}${corner}${badges}`,
+      html: `${art}${edge}${corner}${badges}`,
       style: options.index != null ? `--i:${options.index};z-index:${options.index + 1};` : "",
       wild,
       label,
@@ -804,7 +809,7 @@
     el.className = cls;
     if (options.title) el.title = options.title;
     if (joker) {
-      el.innerHTML = `<b>${card.rank === 17 ? "大" : "小"}</b><i>王</i>`;
+      el.innerHTML = `<span class="mini-art ${card.rank === 17 ? "big" : "small"}" aria-hidden="true"></span><b>${card.rank === 17 ? "大" : "小"}</b><i>王</i>`;
     } else {
       el.innerHTML = `<b>${escapeHTML(E.rankLabel(card.rank))}</b><i>${E.SUIT_MAP[card.suit]?.symbol || ""}</i>`;
     }
@@ -823,7 +828,7 @@
     const red = !joker && isRedCard(card);
     return `<div class="mini-card${red ? " red" : ""}${joker ? ` joker ${card.rank === 17 ? "big" : "small"}` : ""}">${
       joker
-        ? `<b>${card.rank === 17 ? "大" : "小"}</b><i>王</i>`
+        ? `<span class="mini-art ${card.rank === 17 ? "big" : "small"}" aria-hidden="true"></span><b>${card.rank === 17 ? "大" : "小"}</b><i>王</i>`
         : `<b>${escapeHTML(E.rankLabel(card.rank))}</b><i>${E.SUIT_MAP[card.suit]?.symbol || ""}</i>`
     }${wild ? '<span class="mini-wild">配</span>' : ""}</div>`;
   }
