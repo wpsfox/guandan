@@ -3193,10 +3193,10 @@ body.font-large .setting-copy span { font-size: 11px; }
     0 5px 12px rgba(0, 0, 0, 0.3),
     inset 0 0 0 1px rgba(125, 94, 38, 0.16);
 }
-.big-hand.is-stack .playing-card .pc-corner.tl { left: calc(var(--card-w) * 0.055); top: calc(var(--card-w) * 0.045); }
-.big-hand.is-stack .playing-card .pc-corner b { font-size: calc(var(--card-w) * 0.24); }
-.big-hand.is-stack .playing-card .pc-corner i { font-size: calc(var(--card-w) * 0.13); margin-top: 1px; }
-.big-hand.is-stack .playing-card .pc-center { font-size: calc(var(--card-w) * 0.38); top: 62%; }
+.big-hand.is-stack .playing-card .pc-corner.tl { left: calc(var(--card-w) * 0.05); top: calc(var(--card-w) * 0.042); }
+.big-hand.is-stack .playing-card .pc-corner b { font-size: calc(var(--card-w) * 0.23); }
+.big-hand.is-stack .playing-card .pc-corner i { font-size: calc(var(--card-w) * 0.12); margin-top: 1px; }
+.big-hand.is-stack .playing-card .pc-center { font-size: calc(var(--card-w) * 0.36); top: 62%; }
 .big-hand.is-stack .playing-card .pc-badge {
   right: calc(var(--card-w) * 0.05);
   top: calc(var(--card-w) * 0.04);
@@ -3205,12 +3205,15 @@ body.font-large .setting-copy span { font-size: 11px; }
   font-size: calc(var(--card-w) * 0.09);
   border-radius: 3px;
 }
-.big-hand.is-stack .playing-card.joker .pc-corner b { font-size: calc(var(--card-w) * 0.19); }
-.big-hand.is-stack .playing-card.joker .pc-corner i { font-size: calc(var(--card-w) * 0.13); }
-.big-hand.is-stack .playing-card.joker .pc-corner.tl { left: calc(var(--card-w) * 0.075); top: calc(var(--card-w) * 0.065); }
+.big-hand.is-stack .playing-card.joker .pc-corner b { font-size: calc(var(--card-w) * 0.18); }
+.big-hand.is-stack .playing-card.joker .pc-corner i { font-size: calc(var(--card-w) * 0.12); }
+.big-hand.is-stack .playing-card.joker .pc-corner.tl { left: calc(var(--card-w) * 0.07); top: calc(var(--card-w) * 0.055); }
 .big-hand.is-stack .playing-card::after { display: none; }
+/* 选中：只上浮、加金边、微微提亮，不改变前后次序（改变次序会把旁边的牌盖住，
+   导致没法继续点选后面的牌）。 */
 .big-hand.is-stack .playing-card.is-selected {
-  transform: translateY(calc(var(--arc-y, 0px) - 12px)) scale(1.035);
+  transform: translateY(calc(var(--arc-y, 0px) - 14px)) scale(1.03);
+  filter: brightness(1.04) saturate(1.05);
   box-shadow:
     0 0 0 2px rgba(232, 205, 142, 0.95),
     0 20px 36px rgba(0, 0, 0, 0.4),

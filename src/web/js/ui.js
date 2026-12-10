@@ -39,6 +39,7 @@
     fontScale: "normal",
     sortMode: "stack",
     sortModeVersion: 2, // 理牌方式的迁移版本：2 = 加了立体理牌、删了按花色这一版
+    stackSize: "normal", // 立体理牌的手牌大小：紧凑 / 标准 / 大
     avatar: 0,
     voice: true,
     voiceVolume: 0.9,
@@ -52,6 +53,15 @@
     stack: "已立体理牌：同点数叠成一列，横着拖选一片、竖着拖选一列，也可以一张张点",
     smart: "已智能理牌：能凑成一组的牌放在一起",
     rank: "已按点数理牌：从大到小排开",
+  };
+  // 立体理牌的手牌大小档位：手牌区最多占窗口高度的多少（own），牌最多多高（maxCard）。
+  // 手机横屏窗口矮，比例单独放宽一点。档位只影响立体理牌，智能/按点数照旧。
+  const STACK_SIZE_MODES = ["compact", "normal", "large"];
+  const STACK_SIZE_LABELS = { compact: "紧凑", normal: "标准", large: "大" };
+  const STACK_SIZE_CAPS = {
+    compact: { own: 0.34, ownPhone: 0.42, maxCard: 150, maxCardPhone: 68 },
+    normal: { own: 0.42, ownPhone: 0.5, maxCard: 190, maxCardPhone: 84 },
+    large: { own: 0.52, ownPhone: 0.58, maxCard: 210, maxCardPhone: 94 },
   };
 
   /* ============================ 卡通头像 ============================ */
@@ -245,6 +255,7 @@
     settings.sortModeVersion = 2;
     // 没有亲手选过理牌方式的，一律用头号推荐的立体理牌（旧版本默认的智能/按点数也换过来）。
     if (!settings.sortModeChosen) settings.sortMode = "stack";
+    if (!STACK_SIZE_MODES.includes(settings.stackSize)) settings.stackSize = "normal";
     // 炸弹不再需要确认：旧版本存过的这一项直接丢掉。
     delete settings.bombConfirm;
     settings.avatar = avatarIndexOf(settings.avatar);
@@ -1151,6 +1162,15 @@
     return window.innerHeight <= 520 && window.innerWidth <= 1000 ? 3 : 4;
   }
 
+  /** 立体理牌的手牌大小档位（紧凑 / 标准 / 大）。 */
+  function stackSizeMode() {
+    return STACK_SIZE_MODES.includes(state.settings.stackSize) ? state.settings.stackSize : "normal";
+  }
+
+  function stackSizeCaps() {
+    return STACK_SIZE_CAPS[stackSizeMode()] || STACK_SIZE_CAPS.normal;
+  }
+
   /** 按当前理牌方式摆一手牌。立体理牌同点数叠成一列，智能理牌把能凑成一组的牌放在一起。 */
   function sortedHand(cards, level, mode) {
     if (mode === "stack" && HAND) return HAND.stackSort(cards, level, stackMaxLayers()).cards;
@@ -1434,9 +1454,10 @@
       if (groupOf.get(card.id) !== groupOf.get(player.hand[index - 1].id)) cls += " is-group-start";
     }
     if (el.className !== cls) el.className = cls;
-    // 立体理牌：同一列里最下面那张在上面、右边一列压住左边一列，z 序由 layoutStackHand 算好
+    // 立体理牌：同一列里最下面那张在上面、右边一列压住左边一列，z 序由 layoutStackHand 算好。
+    // 选中的牌不加 z 序，免得一跳上来就把旁边的牌全盖住、后面没法继续点选。
     const stackZ = state.settings.sortMode === "stack" ? state.handStackZ?.get(card.id) : null;
-    const zIndex = String(stackZ != null ? stackZ + (selected ? 1000 : 0) : index + 1);
+    const zIndex = String(stackZ != null ? stackZ : index + 1);
     if (el.style.getPropertyValue("--i") !== String(index)) el.style.setProperty("--i", String(index));
     if (el.style.zIndex !== zIndex) el.style.zIndex = zIndex;
     if (el.dataset.index !== String(index)) el.dataset.index = String(index);
@@ -1990,27 +2011,75 @@
     let layers = 1;
     for (const column of columns) layers = Math.max(layers, column.length);
 
-    // 2) 算尺寸：先按“不压住出牌按钮、也不压住桌面中间那手牌”定高度，再看宽度够不够
+    // 2) 算尺寸：手牌区不再“按牌撑高度”，而是先给一个高度上限（按设置里的档位），
+    //    牌的大小由这个上限反推。上限还要被两条硬约束夹住：
+    //    ① 桌面中间那手牌不能被手牌顶住；② 自己的头像不能被顶到上家头像/上家出过的牌上。
     const stage = $("#table-stage");
     const stageH = stage ? stage.clientHeight : window.innerHeight - 72;
+    const headerEl = $(".game-header");
+    const headerH = headerEl ? headerEl.getBoundingClientRect().height : 72;
     const ownArea = $("#own-area");
     const actions = $("#play-actions");
     const btnH = (actions && actions.offsetHeight) || 50;
     const padBottom = ownArea ? parseFloat(getComputedStyle(ownArea).paddingBottom) || 12 : 12;
-    const lift = parseFloat(getComputedStyle(screen).getPropertyValue("--lift")) || 34;
     const phone = window.innerHeight <= 520 && window.innerWidth <= 1000;
-    // 立体理牌往上多占一点，桌面中间那手牌也跟着往上收，别被手牌顶住
-    const trickY = phone ? 28 : 32;
-    screen.style.setProperty("--trick-y", `${trickY}%`);
-    const trickReserve = (stageH * trickY) / 100 + (phone ? 42 : 58);
-    const extraH = btnH + padBottom + lift;
-    const ratio = 0.30; // 每高一层往上错开牌高的 30%：刚好露出点数和花色
-    const maxCardH = phone ? 88 : 180;
-    const minCardH = phone ? 58 : 72;
+    // 立体模式里选中的牌只上浮 12px，不用按普通模式留 34px 的浮动空间
+    const liftReserve = phone ? 16 : 18;
+    const extraH = btnH + padBottom + liftReserve;
+    const ratio = 0.28; // 每高一层往上错开牌高的 28%：刚好露出点数和花色
+    const mode = stackSizeMode();
+    const caps = stackSizeCaps();
+    const maxCardH = phone ? caps.maxCardPhone : caps.maxCard;
+    const minCardH = phone ? 50 : 62;
+    // 手牌区自己的上限：按档位取窗口高度的一个比例
+    const sizeCap = window.innerHeight * (phone ? caps.ownPhone : caps.own);
+    // 上家（西家）头像 + 上家出过的牌：自己的头像（贴在 own-h 上沿）不能被顶到它们上面
+    const westSeat = $("#seat-west");
+    const westSlot = $("#slot-west");
+    let obstacleBottom = westSeat ? westSeat.getBoundingClientRect().bottom : 0;
+    if (westSlot && westSlot.children.length) {
+      obstacleBottom = Math.max(obstacleBottom, westSlot.getBoundingClientRect().bottom);
+    }
+    const southSeat = $("#seat-south");
+    const ownPodH = (southSeat && southSeat.getBoundingClientRect().height) || (phone ? 36 : 60);
+    const seatCap = window.innerHeight - 6 - ownPodH - obstacleBottom - 8;
+    // 桌面中间那手牌用 CSS 里的位置（不再自己往上顶），底边要让开按钮
+    screen.style.removeProperty("--trick-y");
+    const defaultTrickY =
+      parseFloat(getComputedStyle(screen).getPropertyValue("--trick-y")) || 42;
+    const trickHalf = (phone ? 76 : 105) / 2;
+    const trickCapFor = (yPct) =>
+      window.innerHeight - (headerH + (stageH * yPct) / 100 + trickHalf) - 8;
+    let trickY = defaultTrickY;
+    let ownCap = Math.min(sizeCap, trickCapFor(trickY), seatCap);
+    // 「大」档：允许把中间那手牌往上收一点，给手牌腾高度（牌能放大），
+    // 但最多收到北家头像/北家出过的牌下面，不能再往上撞。
+    if (mode === "large") {
+      const northSeat = $("#seat-north");
+      const northSlot = $("#slot-north");
+      let northBottom = northSeat ? northSeat.getBoundingClientRect().bottom : 0;
+      if (northSlot && northSlot.children.length) {
+        northBottom = Math.max(northBottom, northSlot.getBoundingClientRect().bottom);
+      }
+      const minTrickY = Math.max(
+        20,
+        ((northBottom + 8 + trickHalf - headerH) / Math.max(1, stageH)) * 100
+      );
+      const wanted = Math.min(sizeCap, seatCap);
+      const neededY =
+        ((window.innerHeight - wanted - 8 - trickHalf - headerH) / Math.max(1, stageH)) * 100;
+      trickY = Math.max(minTrickY, Math.min(defaultTrickY, neededY));
+      if (Math.abs(trickY - defaultTrickY) > 0.4) {
+        screen.style.setProperty("--trick-y", `${trickY.toFixed(1)}%`);
+      }
+      ownCap = Math.min(wanted, trickCapFor(trickY));
+    }
+    // 再小也要放得下按钮和一张最小尺寸的牌
+    ownCap = Math.max(extraH + Math.round(minCardH * (1 + ratio * (maxLayers - 1))), ownCap);
     // 按最多层数算尺寸：一局里牌的大小从头到尾不变，只有列高会变矮
-    let cardH = (stageH - trickReserve - extraH) / (1 + ratio * (maxLayers - 1));
+    let cardH = (ownCap - extraH) / (1 + ratio * (maxLayers - 1));
     cardH = Math.max(minCardH, Math.min(maxCardH, cardH));
-    { const h = cardH; cardH = Math.round(h); }
+    cardH = Math.round(cardH);
     let cardW = Math.round(cardH * 0.708);
     // 宽度：列数多的时候缩小牌，保证整手牌放得下
     const availableW = Math.max(220, scroll.clientWidth - 18);
@@ -2031,7 +2100,7 @@
     });
     cardH = cards[0].offsetHeight || cardH;
     cardW = cards[0].offsetWidth || cardW;
-    const offset = Math.max(12, Math.round(cardH * ratio));
+    const offset = Math.max(10, Math.round(cardH * ratio));
     const maxStep = Math.round(cardW * 0.62);
     const minStep = Math.round(cardW * minStepRatio);
     let step = maxStep;
@@ -2039,9 +2108,8 @@
       step = Math.min(maxStep, Math.floor((availableW - cardW) / (columnCount - 1)));
       step = Math.max(minStep, step);
     }
-    // 3) 预留手牌区高度：按最多层数留，出牌以后列变矮了也不会上下跳
-    const reserveLayers = maxLayers;
-    const ownH = Math.round(cardH + (reserveLayers - 1) * offset + extraH);
+    // 3) 手牌区高度：按最多层数留，出牌以后列变矮了也不会上下跳
+    const ownH = Math.round(cardH + (maxLayers - 1) * offset + extraH);
     screen.style.setProperty("--own-h", `${ownH}px`);
 
     // 4) 摆牌：列内左边对齐，第 n 层往上错开 n*offset；z 序让右边的列和下面那张压在上面
@@ -2077,10 +2145,10 @@
         card.style.marginLeft = "0px";
       }
       card.style.setProperty("--arc-y", `${-at.layer * offset}px`);
+      // 选中不改变前后次序：选中的牌只上浮一点、加金边，不会跳到最前面把后面的牌盖住
       const z = at.column * 100 + (colLen[at.column] - at.layer);
       zMap.set(cardId, z);
-      const selected = state.selected.has(cardId);
-      card.style.zIndex = String(z + (selected ? 1000 : 0));
+      card.style.zIndex = String(z);
       previousColumn = at.column;
     });
     state.handStackCols = cols;
@@ -3749,6 +3817,9 @@
       if (!SORT_MODES.includes(value)) return;
       state.settings.sortMode = value;
       state.settings.sortModeChosen = true;
+    } else if (key === "stackSize") {
+      if (!STACK_SIZE_MODES.includes(value)) return;
+      state.settings.stackSize = value;
     } else {
       state.settings[key] = value;
     }
@@ -3760,6 +3831,7 @@
     saveGame();
     syncSettingsUI();
     if (state.game) renderGame();
+    if (key === "stackSize" && state.game) layoutHand();
     Sound.select();
     if (key === "voiceVolume") Voice.play("steel");
   }
