@@ -59,9 +59,9 @@
   const STACK_SIZE_MODES = ["compact", "normal", "large"];
   const STACK_SIZE_LABELS = { compact: "紧凑", normal: "标准", large: "大" };
   const STACK_SIZE_CAPS = {
-    compact: { own: 0.34, ownPhone: 0.42, maxCard: 150, maxCardPhone: 68 },
-    normal: { own: 0.42, ownPhone: 0.5, maxCard: 190, maxCardPhone: 84 },
-    large: { own: 0.52, ownPhone: 0.58, maxCard: 210, maxCardPhone: 94 },
+    compact: { own: 0.3, ownPhone: 0.38, maxCard: 130, maxCardPhone: 62 },
+    normal: { own: 0.36, ownPhone: 0.46, maxCard: 160, maxCardPhone: 76 },
+    large: { own: 0.45, ownPhone: 0.54, maxCard: 190, maxCardPhone: 88 },
   };
 
   /* ============================ 卡通头像 ============================ */
@@ -2028,8 +2028,8 @@
     const btnH = (actions && actions.offsetHeight) || 50;
     const padBottom = ownArea ? parseFloat(getComputedStyle(ownArea).paddingBottom) || 12 : 12;
     const phone = window.innerHeight <= 520 && window.innerWidth <= 1000;
-    // 立体模式里选中的牌只上浮 12px，不用按普通模式留 34px 的浮动空间
-    const liftReserve = phone ? 16 : 18;
+    // 立体模式里选中的牌只上浮 14px，不用按普通模式留 34px 的浮动空间
+    const liftReserve = phone ? 12 : 14;
     const extraH = btnH + padBottom + liftReserve;
     const ratio = 0.28; // 每高一层往上错开牌高的 28%：刚好露出点数和花色
     const mode = stackSizeMode();
@@ -5677,9 +5677,12 @@
         return;
       }
       event.preventDefault();
+      const startSelected = state.selected.has(card.dataset.id);
       handDrag = {
         pointerId: event.pointerId,
-        mode: !state.selected.has(card.dataset.id),
+        mode: !startSelected,
+        startSelected,
+        baseSelected: new Set(state.selected),
         visited: new Set([card.dataset.id]),
         startId: card.dataset.id,
         lastTargetId: card.dataset.id,
@@ -5689,6 +5692,7 @@
         startY: event.clientY,
         axis: null,
         applied: null,
+        dragStarted: false,
       };
       adjustHandDrag(card.dataset.id, handDrag.mode);
       try {
@@ -5704,6 +5708,32 @@
       }
       if (Math.hypot(event.clientX - handDrag.startX, event.clientY - handDrag.startY) > 3) {
         event.preventDefault();
+      }
+      // 一旦真的拖起来了，就当成“选这一片”，而不是“取消选中”：
+      // 起手那张如果原来是选中的（比如刚按过“提示”自动选了几张），pointerdown 已经把它取消了，
+      // 这里保留原来的选择、把它补回来继续选，免得出现“想拖选5、6、7、8、9，结果牌全掉下来”。
+      // 起手那张原来没选中时，说明是一次新的拖选：把之前选的别的牌放掉，只留这一片。
+      if (!handDrag.dragStarted) {
+        const moved = Math.hypot(event.clientX - handDrag.startX, event.clientY - handDrag.startY);
+        if (moved > 4) {
+          handDrag.dragStarted = true;
+          handDrag.mode = true;
+          handDrag.applied = null;
+          state.hintIds.clear();
+          if (handDrag.startSelected) {
+            adjustHandDrag(handDrag.startId, true);
+          } else {
+            let changed = false;
+            for (const id of handDrag.baseSelected) {
+              if (id !== handDrag.startId && state.selected.delete(id)) changed = true;
+            }
+            if (changed) {
+              syncHandSelectionClasses();
+              layoutHand();
+              syncActions();
+            }
+          }
+        }
       }
       handDrag.lastX = event.clientX;
       handDrag.lastY = event.clientY;

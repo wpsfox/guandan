@@ -3268,6 +3268,15 @@ body.font-large .setting-copy span { font-size: 11px; }
 /* 立体理牌会把出牌按钮上方留出空间，中间那手牌相应往上收一点，矮窗口别顶到 */
 .game-screen.is-stack-mode .trick-zone { transition: top 0.25s var(--ease-out); }
 
+/* 立体理牌时手牌区比普通模式高，自己的头像（左下）会被顶上去；这里把它再往下压一点，
+   贴近手牌上沿一些（只动桌面/笔记本这一套布局，手机横屏那套座位不动）。 */
+@media (min-height: 521px), (min-width: 1001px) {
+  .game-screen.is-stack-mode .seat-south {
+    bottom: calc(var(--own-h) - 24px);
+    z-index: 26;
+  }
+}
+
 @media (max-height: 520px) and (max-width: 1000px) {
   .game-screen.is-stack-mode .trick-cards .playing-card {
     --trick-card-w: 54px;
