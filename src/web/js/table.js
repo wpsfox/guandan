@@ -108,20 +108,7 @@
       this.now = options.now || (() => Date.now()); // 当前时间，测试里可以替换成可控的时钟
       this.code = options.code || roomCode(this.rng);
       this.difficulty = options.difficulty || "standard";
-      this.seats = [0, 1, 2, 3].map((seat) => ({
-        seat,
-        kind: null, // "human" | "bot" | null
-        id: null,
-        token: null,
-        name: "",
-        avatar: 0,
-        connected: false,
-        auto: false, // 托管中：电脑替这个真人出牌
-        lastSeen: 0,
-        bye: null, // 大厅里页面关掉的时刻；过几秒没回来就让座
-        away: null, // 牌局里页面退到后台的时刻（锁屏、切到别的 App）
-        order: 0,
-      }));
+      this.seats = this.emptySeats();
       this.waiting = []; // 牌局已经开始才来的人，等下一局入座
       this.order = 0;
       this.serial = 0;
@@ -137,6 +124,23 @@
       this.version = 1;
       this.paused = false;
       if (options.snapshot) this.restore(options.snapshot);
+    }
+
+    emptySeats() {
+      return [0, 1, 2, 3].map((seat) => ({
+        seat,
+        kind: null, // "human" | "bot" | null
+        id: null,
+        token: null,
+        name: "",
+        avatar: 0,
+        connected: false,
+        auto: false, // 托管中：电脑替这个真人出牌
+        lastSeen: 0,
+        bye: null, // 大厅里页面关掉的时刻；过几秒没回来就让座
+        away: null, // 牌局里页面退到后台的时刻（锁屏、切到别的 App）
+        order: 0,
+      }));
     }
 
     snapshot() {
@@ -307,6 +311,7 @@
      * 返回 { ok, id, token, seat, resumed }；seat 为 null 表示在等下一局。
      */
     join(input = {}) {
+      if (input.code != null && input.code !== this.code) return { ok: false, error: "房间已更换，请重新入座" };
       const id = typeof input.id === "string" ? input.id : null;
       const token = typeof input.token === "string" ? input.token : null;
       let seat = id ? this.seatOf(id) : null;
@@ -331,6 +336,8 @@
         return { ok: true, id: player.id, token: player.token, seat: seated ? seated.seat : null, resumed: true };
       }
 
+      // 旧版存过的身份没有房间号。自动重连只能恢复有效座位，不能替人重新报名。
+      if (input.resumeOnly) return { ok: false, error: "旧座位已失效，请重新入座" };
       const player = {
         kind: "human",
         id: `p${++this.serial}${randomText(4, this.rng)}`,
@@ -381,17 +388,23 @@
         }
         this.ready.delete(id);
         this.fillSeats();
-        // 最后一个真人也走了：没必要让电脑自己跟自己打，牌桌直接回到大厅
-        if (!this.humans().length && !this.waiting.length) {
-          this.abandon();
-          return { ok: true };
-        }
       } else {
         const index = this.waiting.findIndex((entry) => entry.id === id);
         if (index >= 0) this.waiting.splice(index, 1);
       }
-      this.changed();
+      // 最后一位入座的真人离开，等座的人也应该能马上组局。
+      if (!this.humans().length) this.abandon();
+      else this.changed();
       return { ok: true };
+    }
+
+    /** 明确解散时清空旧座位和候补，保留递增的版本号和场次，避免旧请求影响新局。 */
+    regroup() {
+      const code = roomCode(this.rng);
+      this.code = code !== this.code ? code : (code[0] === "2" ? "3" : "2") + code.slice(1);
+      this.seats = this.emptySeats();
+      this.waiting = [];
+      this.abandon();
     }
 
     /** 这一场散了，牌桌回到大厅。电脑让出位置；真人的座位和名字都留着，回来的人接着坐。 */

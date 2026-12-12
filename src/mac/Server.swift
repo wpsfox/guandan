@@ -133,6 +133,8 @@ final class GDEmbeddedServer {
     private var fnPollBody: JSValue?
     private var fnTick: JSValue?
     private var currentInfo: Info?
+    // 只通过 App 桥接交给本机页面，不放进房间公开信息或存档。
+    let ownerKey = UUID().uuidString
 
     init(webRoot: URL, pollWait: TimeInterval = 8, saveURL: URL? = nil) {
         self.webRoot = webRoot.standardizedFileURL
@@ -142,7 +144,10 @@ final class GDEmbeddedServer {
 
     /// 已经启动的话就是当前的房间信息
     var info: Info? {
-        queue.sync { currentInfo }
+        queue.sync {
+            guard let currentInfo else { return nil }
+            return Info(port: currentInfo.port, addresses: currentInfo.addresses, code: fnCodeOnQueue())
+        }
     }
 
     /** 启动。会占用调用它的线程最多几秒钟（要等监听器就绪），别在主线程上调。 */
@@ -215,6 +220,7 @@ final class GDEmbeddedServer {
             }
         }
         context.setObject(urls, forKeyedSubscript: "GD_URLS" as NSString)
+        context.setObject(ownerKey, forKeyedSubscript: "GD_OWNER_KEY" as NSString)
         let saved = saveURL.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? "null"
         context.setObject(saved, forKeyedSubscript: "GD_SAVED" as NSString)
         let save: @convention(block) (String) -> Void = { [saveURL] json in
@@ -237,6 +243,7 @@ final class GDEmbeddedServer {
               try { snapshot = JSON.parse(GD_SAVED); } catch (_) {}
               const host = GDHost.createHost({
                 snapshot,
+                ownerKey: GD_OWNER_KEY,
                 onSave: GD_SAVE_ENABLED ? (state) => GD_SAVE(JSON.stringify(state)) : null
               });
               // 把局域网网址告诉页面：大厅里要显示给手机用

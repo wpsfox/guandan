@@ -164,6 +164,8 @@
 
         <!-- 右边一栏：没入座时是入座表单，入座以后是开局按钮 -->
         <div class="lobby-side">
+          <p class="lobby-stale" id="lobby-stale" hidden role="status"></p>
+          <button class="table-btn ghost" id="lobby-regroup-btn" type="button" hidden>结束旧局，重新组局</button>
           <div class="lobby-join" id="lobby-join">
             <label class="lobby-field">
               <span>你的名字</span>
@@ -290,6 +292,7 @@
   <div class="net-banner room-pause-banner" id="room-pause-banner" role="status" hidden>
     <span>牌局已暂停</span>
     <button class="mini-gold-btn" id="room-resume-btn" type="button" hidden>继续牌局</button>
+    <button class="mini-gold-btn" id="room-regroup-btn" type="button" hidden>重新组局</button>
   </div>
 
   <!-- ============================ 通用浮层 ============================ -->
@@ -414,6 +417,7 @@
           <button class="menu-row" id="menu-fullscreen-btn" type="button" hidden><span id="menu-fullscreen-label">全屏</span><small>没有地址栏</small></button>
           <button class="menu-row" id="menu-sound-btn" type="button"><span>声音</span><small id="menu-sound-state">开</small></button>
           <button class="menu-row danger" id="menu-restart-btn" type="button"><span>重新开局</span><small>新的一场</small></button>
+          <button class="menu-row danger" id="menu-regroup-btn" type="button" hidden><span>重新组局</span><small>结束本场，清空座位</small></button>
           <button class="menu-row danger" id="menu-home-btn" type="button"><span>保存并回首页</span><small>可随时继续</small></button>
         </div>
         <p class="menu-footnote">当前难度：<span id="menu-difficulty">标准</span> · 模式：<span id="menu-mode">单人</span></p>

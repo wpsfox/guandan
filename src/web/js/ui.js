@@ -3277,9 +3277,16 @@
   }
 
   function goHome() {
-    Voice.stop();
     const wasOnline = Online.inGame;
     if (Online.inGame || Online.net) onlineLeave();
+    clearTable(wasOnline);
+    showScreen("home");
+    refreshResumeCard();
+    syncSettingsUI();
+  }
+
+  function clearTable(wasOnline) {
+    Voice.stop();
     clearTimeout(state.aiTimer);
     clearTimeout(state.resultTimer);
     clearTimeout(state.autoPassTimer);
@@ -3293,9 +3300,6 @@
     state.hintIds.clear();
     closeAllOverlays();
     closeTutorial(true);
-    showScreen("home");
-    refreshResumeCard();
-    syncSettingsUI();
   }
 
   /* ============================ 菜单 / 明牌 / 帮助 ============================ */
@@ -3316,6 +3320,8 @@
         : "单人 vs 电脑";
     }
     $("#menu-restart-btn")?.toggleAttribute("hidden", online);
+    $("#menu-regroup-btn").hidden = !online || !canRegroup();
+    $("#menu-home-btn span").textContent = online ? "离开房间" : "保存并回首页";
     $("#menu-auto-btn")?.toggleAttribute("hidden", !online);
     const roomPause = $("#menu-room-pause-btn");
     if (roomPause) {
@@ -4795,7 +4801,7 @@
     if (isOverlayOpen("openhands-overlay")) return $("#openhands-overlay");
     if (isOverlayOpen("rules-overlay")) return $("#rules-overlay");
     if (isOverlayOpen("menu-overlay")) return $("#menu-overlay");
-    return state.screen === "game" ? $("#screen-game") : $("#screen-home");
+    return $(`#screen-${state.screen}`);
   }
 
   function visibleFocusable(el) {
@@ -5837,8 +5843,8 @@
       if (Online.inGame) {
         $("#menu-overlay").hidden = true;
         requestConfirm({
-          title: "离开牌桌？",
-          message: "离开以后，这一场由电脑替你打。想回来的时候重新进这个房间就行。",
+          title: "离开房间？",
+          message: "你将退出并回到首页。如果还有其他玩家，电脑会接替你的座位。再进房间需要重新入座。",
           confirmText: "离开",
           danger: true,
           onConfirm: () => goHome(),
@@ -6208,6 +6214,7 @@
       Online.view = null;
       renderLobby(null);
       const info = await requestNativeServer();
+      if (state.screen !== "lobby" || Online.net) return;
       if (!info.ok) {
         toast(info.error, true);
         openJoinDialog();
@@ -6265,6 +6272,7 @@
       Online.net.stop();
     }
     Online.base = base;
+    Online.joining = false;
     Online.inGame = false;
     Online.view = null;
     Online.lastSeq = 0;
@@ -6284,15 +6292,15 @@
     }
     Online.roomInfo = room;
     const saved = net.saved();
-    if (saved && saved.id) {
-      // 上次在这个房间里坐过：直接回去（服务器重开过的话，就当新人重新入座）
-      const result = await net.join({ name: saved.name, avatar: saved.avatar });
+    if (saved?.id) {
+      const result = await net.join({ name: saved.name, avatar: saved.avatar, code: room.code, resumeOnly: true });
       if (Online.net !== net) return;
       if (result.ok) {
         applyOnlineState(result.view);
         net.start();
         return;
       }
+      if (result.status === 400) net.forgetSeat();
     }
     renderLobby(null);
   }
@@ -6335,6 +6343,47 @@
   }
 
   /* ---------- 大厅 ---------- */
+
+  function localOwnerKey() {
+    const server = Online.server;
+    return server && Online.net?.base === `http://127.0.0.1:${server.port}` ? server.ownerKey : null;
+  }
+
+  function canRegroup() {
+    return !!(Online.view?.me.isHost || localOwnerKey());
+  }
+
+  function confirmRegroup() {
+    const net = Online.net;
+    const room = Online.view?.room || Online.roomInfo;
+    if (!net || !room?.started || !canRegroup() || isOverlayOpen("confirm-overlay")) return;
+    $("#menu-overlay").hidden = true;
+    requestConfirm({
+      title: "结束本场，重新组局？",
+      message: "所有人都会退出当前牌局，座位和联机存档将清空。新房间沿用原网址，大家需要重新入座。",
+      confirmText: "结束并重新组局",
+      danger: true,
+      onConfirm: async () => {
+        if (net !== Online.net) return;
+        const result = await net.request("POST", "/api/regroup", {
+          code: room.code, matchId: room.matchId, id: net.id, token: net.token, ownerKey: localOwnerKey(),
+        });
+        // 已入座的人也会收到旧座位失效的轮询回复，先到的一方负责切换。
+        if (net !== Online.net) return;
+        if (!result.ok || !result.json?.room) {
+          toast(result.json?.error || "未能确认是否已重新组局，请检查连接", true);
+          if (net.id) net.refresh();
+          else startOnline(net.base);
+          return;
+        }
+        net.forgetSeat();
+        onlineLeave(true);
+        clearTable(true);
+        startOnline(net.base, result.json.room);
+        toast("已创建新房间，请重新入座");
+      },
+    });
+  }
 
   function lobbyCard(seat, room, me) {
     const where = ["南家", "东家", "北家", "西家"][seat.seat];
@@ -6403,18 +6452,45 @@
         .join("");
     }
     const waiting = $("#lobby-waiting");
+    const onlineHumans = room ? room.seats.filter((seat) => seat.kind === "human" && seat.status !== "offline" && seat.status !== "away").length : 0;
+    // 牌局还留在服务器上，可所有真人都掉线了：这时候新来的人只能等座，必须先让房主结束上一局
+    const stale = !!room && room.stage !== "lobby" && onlineHumans === 0;
+    const leftover = room && room.stage === "playing" ? "上一局还没打完" : "房间还停在上一场";
+    const canRestart = canRegroup();
     if (waiting) {
       const names = (room && room.waiting.map((entry) => entry.name)) || [];
       const iAmWaiting = !!me && me.seat === null;
       waiting.hidden = !names.length;
       if (names.length) {
-        waiting.textContent = iAmWaiting
-          ? "牌局已经开始。下一局发牌的时候，你自动入座。"
-          : `等下一局入座：${names.join("、")}`;
+        if (iAmWaiting && stale) {
+          waiting.textContent = canRestart
+            ? `${leftover}。等下一局发牌时你会自动入座；想现在开新的一局，就点「结束上一局，重新开始」。`
+            : `${leftover}。等房主回来结束这一局，或者等下一局发牌时自动入座。`;
+        } else {
+          waiting.textContent = iAmWaiting
+            ? "牌局已经开始。下一局发牌的时候，你自动入座。"
+            : `等下一局入座：${names.join("、")}`;
+        }
+      }
+    }
+    const staleEl = $("#lobby-stale");
+    if (staleEl) {
+      staleEl.hidden = !stale;
+      if (stale) {
+        staleEl.textContent = canRestart
+          ? `${leftover}，而且现在没有人在线。想开新的一局，点下面的「结束上一局，重新开始」。`
+          : `${leftover}，而且现在没有人在线。等房主回来结束这一局，或者等下一局发牌时自动入座。`;
       }
     }
 
     const joined = !!(net && net.id);
+    const regroupBtn = $("#lobby-regroup-btn");
+    if (regroupBtn) {
+      regroupBtn.hidden = !room?.started || !canRestart;
+      regroupBtn.textContent = stale ? "结束上一局，重新开始" : "结束本场，重新组局";
+      regroupBtn.classList.toggle("primary", stale);
+      regroupBtn.classList.toggle("ghost", !stale);
+    }
     const join = $("#lobby-join");
     if (join) join.classList.toggle("is-visible", !joined);
     const leave = $("#lobby-leave-btn");
@@ -6482,9 +6558,16 @@
     renderLobby(null);
     const room = await net.room();
     if (net !== Online.net) return;
+    if (room && room.code !== Online.roomInfo?.code) {
+      Online.roomInfo = room;
+      Online.joining = false;
+      renderLobby(null);
+      toast("房间已更换，请重新入座");
+      return;
+    }
     const humans = room?.seats.filter((seat) => seat.kind === "human");
     const seat = humans?.length === 1 ? E.partnerSeat(humans[0].seat) : undefined;
-    const result = await net.join({ name, avatar: Online.joinAvatar, seat, fresh: true });
+    const result = await net.join({ name, avatar: Online.joinAvatar, seat, fresh: true, code: Online.roomInfo?.code });
     if (Online.net !== net) return;
     Online.joining = false;
     if (!result.ok) {
@@ -6516,12 +6599,12 @@
     }
   }
 
-  /** 离开房间：座位让给别人（牌局已经开始的话，这一场由电脑替打）。keepHistory：马上要重新入座的，连接记录留着。 */
-  function onlineLeave(keepHistory = false) {
+  /** 主动退出时释放座位。服务器已撤销座位时只断开旧连接，保留重连记录。 */
+  function onlineLeave(seatLost = false) {
     const net = Online.net;
     if (net) {
-      if (net.id) net.act({ type: "leave" }).catch(() => {});
-      net.stop();
+      if (seatLost) net.stop();
+      else net.leave();
     }
     clearInterval(Online.readyTimer);
     Online.readyTimer = null;
@@ -6533,7 +6616,7 @@
     Online.lastSeq = 0;
     Online.joining = false;
     setOnlineStatus(true);
-    if (!keepHistory) {
+    if (!seatLost) {
       Online.netArchive = null;
       Online.netDrops = 0;
       Online.netWorst = null;
@@ -6550,7 +6633,9 @@
     }
     archiveNet();
     onlineLeave(true);
-    toast(wasInGame ? "房间重开了，正在帮你重新入座……" : "座位有了变化，正在重新入座……");
+    if (wasInGame) clearTable(true);
+    else closeAllOverlays();
+    toast("房间或座位已变化，正在返回大厅……");
     startOnline(base);
   }
 
@@ -6596,6 +6681,7 @@
     Online.view = view;
     $("#room-pause-banner").hidden = !view.game || !view.room.paused;
     $("#room-resume-btn").hidden = !view.me.isHost;
+    $("#room-regroup-btn").hidden = !canRegroup();
     if (state.screen === "lobby") renderLobby(view);
     if (!view.game) {
       if (Online.inGame) goHome();
@@ -6782,6 +6868,9 @@
   }
 
   function bindOnlineEvents() {
+    for (const id of ["lobby-regroup-btn", "menu-regroup-btn", "room-regroup-btn"]) {
+      document.getElementById(id).addEventListener("click", confirmRegroup);
+    }
     const pauseRoom = async (value) => {
       const net = Online.net;
       const result = await onlineAct({ type: "pause", value });
@@ -6799,7 +6888,7 @@
       const result = await onlineAct({ type: "seat", seat: Number(move.dataset.moveSeat) });
       if (result?.ok) net?.refresh();
     });
-    $("#start-online-btn")?.addEventListener("click", openOnline);
+    $("#start-online-btn")?.addEventListener("click", () => openOnline());
     $("#lobby-back-btn")?.addEventListener("click", goHome);
     $("#lobby-leave-btn")?.addEventListener("click", goHome);
     $("#lobby-join-btn")?.addEventListener("click", lobbyJoin);
@@ -7083,7 +7172,7 @@
       }
     } catch (e) {}
     // 探测的这一点时间里，用户自己已经点了“联机对局”：那就听他的
-    if (!room || Online.net || Online.server || Online.joining) return;
+    if (!room || state.screen !== "home" || Online.base || Online.net || Online.server || Online.joining) return;
     if (!moved || !moved.name) {
       openOnline(room);
       return;

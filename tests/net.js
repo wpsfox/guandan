@@ -118,6 +118,33 @@ async function main() {
   }
   sectionDone("正常");
 
+  {
+    const { net, calls, route, events } = setup();
+    route((call) => call.url.endsWith("/api/join") ? JOINED :
+      call.url.endsWith("/api/act") ? reply(200, { ok: true }) : "hang");
+    await net.join({ name: "老张", avatar: 2 });
+    const refreshing = net.refresh();
+    await net.leave();
+    calls[1].resolve(reply(403, { error: "seat-lost" }));
+    await refreshing;
+    check(events.lost === 0, "主动退出后迟到的刷新不能触发自动入座");
+    for (const store of [globalThis.sessionStorage, globalThis.localStorage]) {
+      const profile = JSON.parse(store.getItem(NET.STORE_KEY))[net.base];
+      check(!profile.id && !profile.token && profile.name === "老张", "主动退出清掉座位，保留名字");
+    }
+  }
+  {
+    const { net, calls, route } = setup();
+    route((call) => call.url.endsWith("/api/join") ? "hang" : reply(200, { ok: true }));
+    const joining = net.join({ name: "老张" });
+    net.leave();
+    calls[0].resolve(JOINED);
+    await joining;
+    check(!net.saved()?.id && calls.length === 2 && JSON.parse(calls[1].init.body).action.type === "leave",
+      "入座期间退出，迟到的座位立即释放且不写回");
+  }
+  sectionDone("主动退出");
+
   /* ---------- 2. 回音丢了 ---------- */
   console.log("回音丢了……");
   {

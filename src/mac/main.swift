@@ -868,6 +868,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
             "addresses": info.addresses,
             "urls": info.urls,
             "code": info.code,
+            "ownerKey": embeddedServer?.ownerKey ?? "",
         ])
     }
 

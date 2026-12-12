@@ -49,6 +49,18 @@
       const source = body && typeof body === "object" ? body : {};
       const id = query.params.id != null ? query.params.id : source.id;
       const token = query.params.token != null ? query.params.token : source.token;
+      if (pathname === "/api/regroup" && method === "POST") {
+        // 开房的 Mac 即使换了端口、没有旧座位，也能结束恢复出来的牌局。
+        const owner = options.ownerKey && source.ownerKey === options.ownerKey;
+        if (!owner && !(auth(id, token, false) && table.isHost(id))) {
+          return fail(403, "只有房主或开房的 Mac 能重新组局");
+        }
+        if (!table.game || source.code !== table.code || source.matchId !== table.matchId) {
+          return fail(409, "牌局已变化，请重新确认");
+        }
+        table.regroup();
+        return ok({ ok: true, room: table.roomView() });
+      }
       // “我回来了”：页面带着 back 来的请求（查询串或请求体里都行）
       const back = query.params.back === "1" || (source && source.back === 1);
       const me = auth(id, token, back);

@@ -457,6 +457,43 @@ console.log("散场……");
 
 sectionDone("散场");
 
+// App 重启后旧局暂停，旧房主不在场，本机也可能没有原来的入座凭据。
+{
+  const table = new T.Table();
+  const a = table.join({ name: "房主" });
+  const b = table.join({ name: "家人" });
+  table.start();
+  let saved = table.snapshot();
+  const host = H.createHost({ snapshot: saved, ownerKey: "local-only", onSave: (state) => { saved = state; } });
+  const post = (path, body) => host.handle("POST", "/api/" + path, body);
+  const old = { code: table.code, matchId: table.matchId };
+  const waiting = post("join", { name: "等座" }).body.joined;
+  check(waiting.seat === null && host.table.paused, "恢复后确实只能等座");
+  check(post("regroup", { ...old, ...b }).status === 403, "普通玩家不能解散");
+  check(post("regroup", { ...old, ownerKey: "wrong" }).status === 403, "开房凭据必须匹配");
+  check(post("regroup", { ...old, ...a, matchId: 0 }).status === 409, "不能解散别的场次");
+  check(post("regroup", { ...old, ownerKey: "local-only" }).status === 200, "本机未入座也能重新组局");
+  check(saved === null && !host.table.paused && !host.table.game, "旧牌局和存档一起清空");
+  check(host.table.seats.every((s) => !s.kind) && !host.table.waiting.length, "清空旧座位和候补");
+  check(host.table.code !== old.code && host.poll(a).status === 403, "新房间不接受旧座位");
+  check(post("join", { ...a, resumeOnly: true }).status === 400, "旧身份不能自动占用新座位");
+  check(post("join", { ...old, ...waiting }).status === 400, "延迟到达的旧入座请求不占新房间");
+  const fresh = post("join", { name: "新房主" }).body.joined;
+  check(post("act", { ...fresh, action: { type: "start" } }).status === 200, "可重新开局");
+  check(post("regroup", { ...old, ownerKey: "local-only" }).status === 409, "旧确认不会解散新局");
+  check(post("regroup", { ...fresh, code: saved.code, matchId: saved.matchId }).status === 200, "房主也可重新组局");
+}
+{
+  const table = new T.Table();
+  const a = table.join();
+  table.start();
+  const b = table.join();
+  table.act(a.id, { type: "pause", value: true });
+  table.leave(a.id);
+  check(table.stage === "lobby" && table.isHost(b.id), "最后一位真人离开暂停牌局，候补可以立即组局");
+}
+sectionDone("旧局重新组局");
+
 /* ---------- 6. 掉线判定的余量；暂离；电脑接手前多等几秒 ---------- */
 console.log("掉线的余量、暂离……");
 {

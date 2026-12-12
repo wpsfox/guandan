@@ -113,6 +113,19 @@
     /** 上次在这个网址用的是哪个身份，回来时接着用。 */
     net.saved = () => loadSaved()[net.base] || null;
 
+    // 主动退出只清掉这个房间、这个身份的自动入座凭据，保留名字和头像。
+    net.forgetSeat = () => {
+      const player = net.id ? net : net.saved();
+      if (!player?.id) return;
+      for (const storage of [root.sessionStorage, root.localStorage]) {
+        const all = readStore(storage);
+        const saved = all[net.base];
+        if (saved?.id !== player.id || saved.token !== player.token) continue;
+        all[net.base] = { name: saved.name, avatar: saved.avatar };
+        writeStore(storage, all);
+      }
+    };
+
     net.request = async (method, path, body, timeoutMs = 8000) => {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -165,6 +178,7 @@
 
     /** 断了先别声张，从第一次失败起持续 STATUS_DELAY 才告诉界面；接上了马上告诉。 */
     function setStatus(connected) {
+      if (net.stopped) return;
       if (connected) {
         clearTimeout(statusTimer);
         statusTimer = null;
@@ -199,6 +213,8 @@
     net.join = async (info = {}) => {
       const saved = net.saved();
       const payload = {
+        code: info.code,
+        resumeOnly: info.resumeOnly,
         name: info.name,
         avatar: info.avatar,
         seat: info.seat,
@@ -212,6 +228,10 @@
       }
       net.id = data.joined.id;
       net.token = data.joined.token;
+      if (net.stopped) {
+        if (net.leaving) await net.act({ type: "leave" });
+        return { ok: false, error: "已经离开房间" };
+      }
       net.version = data.view.version;
       back = false;
       setStatus(true);
@@ -247,7 +267,7 @@
         const what = action?.type === "play" ? "出牌" : action?.type === "pass" ? "不出" : "操作";
         note(`发“${what}”时${result.timedOut ? "等不到回音" : "没发出去"}，补发一次`);
         await sleep(timing.actRetryMs);
-        if (net.stopped) return { ok: false, error: "连接已经断开" };
+        if (net.stopped && action.type !== "leave") return { ok: false, error: "连接已经断开" };
         result = await send();
         if (result.status === 0) return { ok: false, status: 0, error: "网络不好，未能确认操作结果" };
       }
@@ -271,7 +291,7 @@
         "GET",
         `/api/state?id=${encodeURIComponent(net.id)}&token=${encodeURIComponent(net.token)}${back ? "&back=1" : ""}`
       );
-      if (result.manual) return;
+      if (net.stopped || result.manual) return;
       if (result.status === 403) {
         lost("服务器说座位没了（多半是重开过）");
         return;
@@ -289,6 +309,13 @@
       note(why);
       if (net.onLost) net.onLost();
     }
+
+    net.leave = () => {
+      net.leaving = true;
+      net.stop();
+      net.forgetSeat();
+      if (net.id) return net.act({ type: "leave" });
+    };
 
     /** 别再问了（离开房间、换房间的时候用）。 */
     net.stop = () => {
