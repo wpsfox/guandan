@@ -1285,7 +1285,7 @@
     }
     if (cheated) {
       toast(
-        `作弊码 ${cheated.code} 生效：${cheated.bombs} 副炸弹 · ${cheated.jokers} 张王 · ${cheated.highCards} 张 10 以上`
+        `作弊码 ${cheated.code} 生效（只此一局）：${cheated.bombs} 副炸弹 · ${cheated.jokers} 张王 · ${cheated.highCards} 张 10 以上`
       );
     }
   }
@@ -3427,7 +3427,7 @@
     beginHand();
     if (cheated) {
       toast(
-        `作弊码 ${cheated.code} 生效：${cheated.bombs} 副炸弹 · ${cheated.jokers} 张王 · ${cheated.highCards} 张 10 以上`
+        `作弊码 ${cheated.code} 生效（只此一局）：${cheated.bombs} 副炸弹 · ${cheated.jokers} 张王 · ${cheated.highCards} 张 10 以上`
       );
     }
   }
@@ -5750,23 +5750,20 @@
         ? "至少 2 副炸弹 + 随机 2~4 张王"
         : "至少 3 副炸弹 + 3 张王";
     if (Online.net) {
-      // 联机由服务器发牌：在大厅把作弊码交给服务器，等房主开局时服务器给这个座位发好牌
-      if (Online.inGame) {
-        toast(`${code} 只能在大厅、开局前用；这一局结束后回大厅再按`, true);
-        return;
-      }
+      // 联机由服务器发牌：客户端只把“哪一局要这个码”交给服务器，发完牌服务器就清掉。
       if (!Online.view || Online.view.me.seat == null) {
         toast(`先在大厅入座，再按 ${code}`, true);
         return;
       }
+      const next = Online.inGame || Online.view.room.stage !== "lobby";
       Online.net.act({ type: "cheat", code }).then((result) => {
-        if (result.ok) toast(`${code} 已生效：这局发牌时${label}`);
+        if (result.ok) toast(`${code} 已记下：${next ? "下一局" : "这局"}发牌时生效，只此一局`);
         else toast(result.error || `${code} 没能生效`, true);
       });
       return;
     }
     state.cheatDeal = code;
-    toast(state.game ? `${code} 已记下：下一局${label}` : `${code} 已生效：下一局${label}`);
+    toast(`${code} 已记下：下一局发牌时生效，只此一局`);
   }
 
   function cheatCounter() {

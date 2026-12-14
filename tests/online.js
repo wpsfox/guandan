@@ -519,6 +519,7 @@ console.log("7777 / 8888 作弊码……");
   check(table.game.players.every((player) => player.hand.length === 27), "换牌后四家仍然各 27 张");
   const ids = table.game.players.flatMap((player) => player.hand.map((card) => card.id));
   check(new Set(ids).size === ids.length, "换牌后整副牌不能重复");
+  check(table.cheatSeats.size === 0, "开局发完牌后作弊码就用掉了，不会一直生效");
 }
 {
   const table = new T.Table({ rng: mulberry32(7777) });
@@ -541,10 +542,17 @@ console.log("7777 / 8888 作弊码……");
   const table = new T.Table({ rng: mulberry32(8899) });
   const a = table.join({ name: "甲" });
   table.act(a.id, { type: "start" });
-  for (const code of ["7777", "8888"]) {
-    const late = table.act(a.id, { type: "cheat", code });
-    check(late.ok === false, `开局后不能再按 ${code} 改这一局的手牌`);
-  }
+  const late = table.act(a.id, { type: "cheat", code: "7777" });
+  check(late.ok === true && late.next === true, "开局后按 7777 会排到下一局，而不是改当前这一局");
+  check(table.cheatSeats.size === 1, "排队只留一局");
+  table.newMatch();
+  check(table.cheatSeats.size === 0, "下一局发完牌后作弊码清空，不会永久生效");
+  const hand = table.game.players[0].hand;
+  const counts = new Map();
+  for (const card of hand) counts.set(card.rank, (counts.get(card.rank) || 0) + 1);
+  const bombs = [...counts.entries()].filter(([rank, count]) => rank < 16 && count >= 4).length;
+  const jokers = hand.filter((card) => card.rank >= 16).length;
+  check(bombs >= 2 && jokers >= 2 && jokers <= 4, "下一局确实吃到了排队的 7777");
 }
 sectionDone("7777 / 8888 作弊码");
 

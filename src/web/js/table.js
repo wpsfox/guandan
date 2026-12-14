@@ -532,6 +532,14 @@
       });
     }
 
+    /** 把排队的 7777/8888 用到刚发好的牌上；用过就清空，只生效一局。 */
+    applyPendingCheats() {
+      for (const [seat, code] of this.cheatSeats) {
+        if (this.seats[seat] && this.seats[seat].kind === "human") E.boostOpeningHand(this.game, seat, { code });
+      }
+      this.cheatSeats.clear();
+    }
+
     newMatch() {
       this.seatWaiting();
       this.matchId++;
@@ -539,10 +547,7 @@
       this.syncNames();
       this.syncHumans();
       this.game.startMatch();
-      for (const [seat, code] of this.cheatSeats) {
-        if (this.seats[seat] && this.seats[seat].kind === "human") E.boostOpeningHand(this.game, seat, { code });
-      }
-      this.cheatSeats.clear();
+      this.applyPendingCheats();
       this.beginHand();
       this.changed(); // 开局本身不走规则引擎，得自己说一声“有变化”
     }
@@ -579,11 +584,11 @@
       const type = action.type;
 
       if (type === "cheat") {
-        if (!seat) return { ok: false, error: "先入座，再按 8888" };
-        if (this.stage !== "lobby") return { ok: false, error: "8888 只能在大厅、开局前使用" };
+        if (!seat) return { ok: false, error: "先入座，再用作弊码" };
         if (action.code !== "7777" && action.code !== "8888") return { ok: false, error: "作弊码不对" };
+        // 大厅里按下：这局发牌时生效；牌局中按下：下一局发牌时生效。只排一次，发完牌就清掉。
         this.cheatSeats.set(seat.seat, action.code);
-        return { ok: true, pending: true };
+        return { ok: true, pending: true, next: this.stage !== "lobby" };
       }
 
       if (type === "seat") {
@@ -815,6 +820,7 @@
         this.syncNames();
         this.syncHumans();
         if (!this.game.nextHand()) return;
+        this.applyPendingCheats();
         this.beginHand();
       } else if (this.stage === "matchOver") {
         this.newMatch();
