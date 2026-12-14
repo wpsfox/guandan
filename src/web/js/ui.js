@@ -1285,7 +1285,7 @@
     }
     if (cheated) {
       toast(
-        `作弊码 ${cheated.code} 生效（只此一局）：${cheated.bombs} 副炸弹 · ${cheated.jokers} 张王 · ${cheated.highCards} 张 10 以上`
+        `作弊码 ${cheated.code} 生效（只此一局）：${cheated.bombs} 副炸弹 · ${cheated.specials} 张王/逢人配 · ${cheated.highCards} 张 10 以上`
       );
     }
   }
@@ -3421,7 +3421,7 @@
     beginHand();
     if (cheated) {
       toast(
-        `作弊码 ${cheated.code} 生效（只此一局）：${cheated.bombs} 副炸弹 · ${cheated.jokers} 张王 · ${cheated.highCards} 张 10 以上`
+        `作弊码 ${cheated.code} 生效（只此一局）：${cheated.bombs} 副炸弹 · ${cheated.specials} 张王/逢人配 · ${cheated.highCards} 张 10 以上`
       );
     }
   }
@@ -5741,8 +5741,8 @@
   function cheatBoost(code) {
     const label =
       code === "7777"
-        ? "至少 2 副炸弹 + 随机 2~4 张王"
-        : "至少 3 副炸弹 + 3 张王";
+        ? "2~5 副炸弹 + 3~4 张王/逢人配"
+        : "3~6 副炸弹 + 4~5 张王/逢人配";
     if (Online.net) {
       // 联机由服务器发牌：客户端只把“哪一局要这个码”交给服务器，发完牌服务器就清掉。
       if (!Online.view || Online.view.me.seat == null) {

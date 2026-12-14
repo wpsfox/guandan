@@ -1518,26 +1518,33 @@
     if (!game || !game.players || !game.players[seat]) return null;
     const code = options.code === "7777" ? "7777" : "8888";
     const minBombs = code === "7777" ? 2 : 3;
-    const jokerMin = code === "7777" ? 2 : 3;
-    const jokerMax = code === "7777" ? 4 : 3;
+    const maxBombs = code === "7777" ? 5 : 6;
+    const specialMin = code === "7777" ? 3 : 4;
+    const specialMax = code === "7777" ? 4 : 5;
     const me = game.players[seat];
     const rng = (game.options && typeof game.options.rng === "function" && game.options.rng) || Math.random;
     const protectedIds = new Set();
     const protect = (card) => protectedIds.add(card.id);
     const otherPlayers = () => game.players.filter((player) => player.seat !== seat);
+    const isSpecial = (card) => card.rank >= 16 || isWild(card, game.level);
+    const level = game.level;
+    const ordinaryLowCount = () => {
+      let total = 0;
+      for (let rank = 2; rank <= 9; rank++) {
+        if (rank === level) continue;
+        const countInHand = me.hand.filter((card) => card.rank === rank).length;
+        if (countInHand > 0 && countInHand < 4) total += countInHand;
+      }
+      return total;
+    };
 
-    // 先随机点名要哪几张王；手里已经有的王如果不在这组里，后面会换出去
-    const allJokers = game.players.flatMap((player) => player.hand.filter((card) => card.rank >= 16));
-    const wantedJokers = jokerMin + Math.floor(rng() * (jokerMax - jokerMin + 1));
-    const targetJokers = shuffle(allJokers.slice(), rng).slice(0, wantedJokers);
-    targetJokers.forEach((card) => {
-      if (me.hand.includes(card)) protect(card);
-    });
+    // 级牌和逢人配都先保护：它们是整手牌里最不该被随手换掉的
+    me.hand.filter((card) => card.rank === level).forEach(protect);
 
     const spare = () =>
       me.hand
         .filter((card) => !protectedIds.has(card.id))
-        .sort((a, b) => rankPower(a.rank, game.level) - rankPower(b.rank, game.level) || a.rank - b.rank);
+        .sort((a, b) => rankPower(a.rank, level) - rankPower(b.rank, level) || a.rank - b.rank);
 
     const steal = (card) => {
       if (!card || protectedIds.has(card.id)) return false;
@@ -1561,12 +1568,42 @@
       me.hand[from] = incoming;
       donor.hand[donor.hand.indexOf(incoming)] = card;
       protectedIds.delete(card.id);
-      if (incoming.rank >= 16) protect(incoming);
+      if (incoming.rank >= 16 || isWild(incoming, level)) protect(incoming);
       return true;
     };
 
+    // 1) “王/逢人配”总数按档位控制：先随机点名要哪几张
+    const allSpecials = game.players.flatMap((player) =>
+      player.hand.filter((card) => isSpecial(card))
+    );
+    const wantedSpecials = specialMin + Math.floor(rng() * (specialMax - specialMin + 1));
+    const targetSpecials = me.hand.filter((card) => isWild(card, level));
+    const specialPool = shuffle(allSpecials.filter((card) => !targetSpecials.includes(card)), rng);
+    while (targetSpecials.length < wantedSpecials && specialPool.length) {
+      targetSpecials.push(specialPool.pop());
+    }
+    targetSpecials.forEach((card) => {
+      if (me.hand.includes(card)) protect(card);
+    });
+
+    // 手里多出来的王换出去（逢人配全部保留）
+    for (const card of me.hand.filter((item) => isSpecial(item)).slice()) {
+      if (targetSpecials.includes(card)) continue;
+      const incoming = otherPlayers()
+        .flatMap((player) => player.hand)
+        .filter((item) => !isSpecial(item) && item.rank !== level && !protectedIds.has(item.id))
+        .sort((a, b) => rankPower(a.rank, level) - rankPower(b.rank, level) || a.rank - b.rank)[0];
+      if (incoming) swapOut(card, incoming);
+    }
+    for (const card of targetSpecials) {
+      if (me.hand.includes(card)) {
+        protect(card);
+        continue;
+      }
+      steal(card);
+    }
+
     const collectRank = (rank, target) => {
-      // 手里已经有这个点数的全部留下（多了就是额外炸弹/对子，不丢大牌）
       me.hand.filter((card) => card.rank === rank).forEach(protect);
       let count = me.hand.filter((card) => card.rank === rank).length;
       while (count < target) {
@@ -1578,9 +1615,18 @@
       }
     };
 
-    // 1) 从 2~9 里凑炸弹，尽量不占 10 以上的大牌
+    const countBombs = () => {
+      let bombs = 0;
+      for (let rank = 2; rank <= 14; rank++) {
+        if (me.hand.filter((card) => card.rank === rank).length >= 4) bombs++;
+      }
+      return bombs;
+    };
+
+    // 2) 从 2~9 里凑炸弹；级牌那一档不碰，免得把逢人配换进来/换出去
     const bombCandidates = [];
     for (let rank = 2; rank <= 9; rank++) {
+      if (rank === level) continue;
       const total = game.players.reduce(
         (sum, player) => sum + player.hand.filter((card) => card.rank === rank).length,
         0
@@ -1590,19 +1636,11 @@
     }
     bombCandidates.sort((a, b) => a.need - b.need || a.rank - b.rank);
     const bombRanks = [];
-    const countBombs = () => {
-      let bombs = 0;
-      for (let rank = 2; rank <= 14; rank++) {
-        if (me.hand.filter((card) => card.rank === rank).length >= 4) bombs++;
-      }
-      return bombs;
-    };
     for (const candidate of bombCandidates) {
       if (bombRanks.length >= minBombs) break;
       bombRanks.push(candidate.rank);
       collectRank(candidate.rank, 4);
     }
-    // 万一某个点数没凑齐，再从别的 2~9 里补
     let guard = 0;
     while (countBombs() < minBombs && guard++ < 8) {
       const next = bombCandidates.find((item) => !bombRanks.includes(item.rank));
@@ -1611,67 +1649,92 @@
       collectRank(next.rank, 4);
     }
 
-    // 2) 王：先把自己手里多余的换出去，再把点名要的换进来
-    for (const card of me.hand.filter((item) => item.rank >= 16).slice()) {
-      if (targetJokers.includes(card)) continue;
-      const incoming = otherPlayers()
-        .flatMap((player) => player.hand)
-        .filter((item) => item.rank < 16 && !protectedIds.has(item.id))
-        .sort((a, b) => rankPower(a.rank, game.level) - rankPower(b.rank, game.level) || a.rank - b.rank)[0];
-      if (incoming) swapOut(card, incoming);
-    }
-    for (const card of targetJokers) {
-      if (me.hand.includes(card)) {
-        protect(card);
-        continue;
-      }
-      steal(card);
-    }
-
-    // 3) 把还没被组合保护的 10 以下散牌，全部换成 10、J、Q、K、A
+    // 3) 剩下的位置换成 10 以上的牌；7777 允许留最多 2 张低点散牌
+    const lowAllowance = code === "7777" ? Math.floor(rng() * 3) : 0;
     guard = 0;
-    while (guard++ < 30) {
-      const low = me.hand.find((card) => !protectedIds.has(card.id) && card.rank < 10);
+    while (guard++ < 30 && ordinaryLowCount() > lowAllowance) {
+      const low = me.hand.find((card) => {
+        if (protectedIds.has(card.id)) return false;
+        if (card.rank < 2 || card.rank > 9 || card.rank === level) return false;
+        const countInHand = me.hand.filter((item) => item.rank === card.rank).length;
+        return countInHand > 0 && countInHand < 4;
+      });
       if (!low) break;
       const high = otherPlayers()
         .flatMap((player) => player.hand)
-        .filter((card) => card.rank >= 10 && card.rank < 16 && !protectedIds.has(card.id))
+        .filter((card) => card.rank >= 10 && card.rank < 16 && !isWild(card, level) && !protectedIds.has(card.id))
         .sort((a, b) => b.rank - a.rank || a.deck - b.deck)[0];
       if (!high || !steal(high)) break;
     }
 
-    // 4) 如果还有点数 1~3 张的低牌，优先凑成炸弹；凑不成就换成大牌
-    for (let rank = 2; rank <= 9; rank++) {
-      let lowCards = me.hand.filter((card) => card.rank === rank);
-      if (!lowCards.length || lowCards.length >= 4) continue;
-      collectRank(rank, 4);
-      lowCards = me.hand.filter((card) => card.rank === rank);
-      if (lowCards.length >= 4) continue;
-      for (const card of lowCards) {
+    // 4) 个别发牌会天然多出炸弹；超过档位上限时，拆掉最低的那一副，换成 10 以上的牌
+    guard = 0;
+    while (countBombs() > maxBombs && guard++ < 10) {
+      const extraRank = [];
+      for (let rank = 2; rank <= 14; rank++) {
+        if (rank === level) continue;
+        if (me.hand.filter((card) => card.rank === rank).length >= 4) extraRank.push(rank);
+      }
+      extraRank.sort((a, b) => a - b);
+      const rank = extraRank[0];
+      if (rank == null) break;
+      while (me.hand.filter((card) => card.rank === rank).length >= 4) {
+        const card = me.hand.filter((item) => item.rank === rank && !isSpecial(item))[0];
+        if (!card) break;
         protectedIds.delete(card.id);
         const high = otherPlayers()
           .flatMap((player) => player.hand)
-          .filter((item) => item.rank >= 10 && item.rank < 16 && !protectedIds.has(item.id))
+          .filter(
+            (item) =>
+              item.rank >= 10 &&
+              item.rank < 16 &&
+              !isWild(item, level) &&
+              !protectedIds.has(item.id) &&
+              me.hand.filter((own) => own.rank === item.rank).length < 3
+          )
           .sort((a, b) => b.rank - a.rank || a.deck - b.deck)[0];
-        if (high) swapOut(card, high);
+        if (!high || !swapOut(card, high)) break;
       }
+    }
+    // 拆炸弹后留下的低点牌，再用 10 以上的牌补到“低点散牌上限”以内
+    guard = 0;
+    while (ordinaryLowCount() > lowAllowance && guard++ < 20) {
+      const low = me.hand.find((card) => {
+        if (protectedIds.has(card.id)) return false;
+        if (card.rank < 2 || card.rank > 9 || card.rank === level) return false;
+        const countInHand = me.hand.filter((item) => item.rank === card.rank).length;
+        return countInHand > 0 && countInHand < 4;
+      });
+      if (!low) break;
+      const high = otherPlayers()
+        .flatMap((player) => player.hand)
+        .filter(
+          (item) =>
+            item.rank >= 10 &&
+            item.rank < 16 &&
+            !isWild(item, level) &&
+            !protectedIds.has(item.id) &&
+            me.hand.filter((own) => own.rank === item.rank).length < 3
+        )
+        .sort((a, b) => b.rank - a.rank || a.deck - b.deck)[0];
+      if (!high || !swapOut(low, high)) break;
     }
 
     for (const player of game.players) player.hand = sortHand(player.hand, game.level);
     const bigJokers = me.hand.filter((card) => card.rank === 17).length;
     const smallJokers = me.hand.filter((card) => card.rank === 16).length;
+    const wilds = me.hand.filter((card) => isWild(card, level)).length;
     const highCards = me.hand.filter((card) => card.rank >= 10).length;
-    let lowSingles = 0;
-    for (let rank = 2; rank <= 9; rank++) {
-      const count = me.hand.filter((card) => card.rank === rank).length;
-      if (count > 0 && count < 4) lowSingles += count;
-    }
+    const lowSingles = ordinaryLowCount();
     return {
       code,
       bigJokers,
       smallJokers,
       jokers: bigJokers + smallJokers,
+      wilds,
+      specials: bigJokers + smallJokers + wilds,
       bombs: countBombs(),
+      maxBombs,
       highCards,
       lowSingles,
     };

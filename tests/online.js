@@ -508,12 +508,14 @@ console.log("7777 / 8888 作弊码……");
   for (const card of hand) counts.set(card.rank, (counts.get(card.rank) || 0) + 1);
   const bombs = [...counts.entries()].filter(([rank, count]) => rank < 16 && count >= 4).length;
   const jokers = hand.filter((card) => card.rank >= 16).length;
+  const wilds = hand.filter((card) => E.isWild(card, table.game.level)).length;
+  const specials = jokers + wilds;
   const high = hand.filter((card) => card.rank >= 10).length;
   const lowSingles = [...counts.entries()]
-    .filter(([rank, count]) => rank < 10 && count > 0 && count < 4)
+    .filter(([rank, count]) => rank < 10 && rank !== table.game.level && count > 0 && count < 4)
     .reduce((sum, [, count]) => sum + count, 0);
-  check(jokers === 3, `8888 应该恰好给 3 张王，现在 ${jokers} 张`);
-  check(bombs >= 3, `8888 应该至少给三副炸弹，现在 ${bombs} 副`);
+  check(specials >= 4 && specials <= 5, `8888 应该给 4~5 张王/逢人配，现在 ${specials} 张`);
+  check(bombs >= 3 && bombs <= 6, `8888 应该给 3~6 副炸弹，现在 ${bombs} 副`);
   check(high >= 10, `8888 应该尽量多给 10 以上的大牌，现在 ${high} 张`);
   check(lowSingles === 0, `8888 不该有 10 以下的散牌，现在 ${lowSingles} 张`);
   check(table.game.players.every((player) => player.hand.length === 27), "换牌后四家仍然各 27 张");
@@ -531,12 +533,14 @@ console.log("7777 / 8888 作弊码……");
   for (const card of hand) counts.set(card.rank, (counts.get(card.rank) || 0) + 1);
   const bombs = [...counts.entries()].filter(([rank, count]) => rank < 16 && count >= 4).length;
   const jokers = hand.filter((card) => card.rank >= 16).length;
+  const wilds = hand.filter((card) => E.isWild(card, table.game.level)).length;
+  const specials = jokers + wilds;
   const lowSingles = [...counts.entries()]
-    .filter(([rank, count]) => rank < 10 && count > 0 && count < 4)
+    .filter(([rank, count]) => rank < 10 && rank !== table.game.level && count > 0 && count < 4)
     .reduce((sum, [, count]) => sum + count, 0);
-  check(bombs >= 2, `7777 应该至少给两副炸弹，现在 ${bombs} 副`);
-  check(jokers >= 2 && jokers <= 4, `7777 应该给随机 2~4 张王，现在 ${jokers} 张`);
-  check(lowSingles === 0, `7777 不该有 10 以下的散牌，现在 ${lowSingles} 张`);
+  check(bombs >= 2 && bombs <= 5, `7777 应该给 2~5 副炸弹，现在 ${bombs} 副`);
+  check(specials >= 3 && specials <= 4, `7777 应该给 3~4 张王/逢人配，现在 ${specials} 张`);
+  check(lowSingles <= 2, `7777 的 10 以下散牌最多 2 张，现在 ${lowSingles} 张`);
 }
 {
   const table = new T.Table({ rng: mulberry32(8899) });
