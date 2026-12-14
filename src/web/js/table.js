@@ -20,7 +20,7 @@
   const CODE_CHARS = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"; // 去掉 0/O、1/I/L 这些容易看错的
   const BOT_NAMES = ["电脑·小掼", "电脑·阿蛋", "电脑·老K", "电脑·阿九"];
   const AVATAR_COUNT = 12; // 和界面的 12 个卡通头像对应
-  const BOT_DELAY = [650, 1300]; // 电脑想多久再出牌（毫秒）
+  const BOT_DELAY = [1000, 1900]; // 电脑想多久再出牌（毫秒）
   // 客户端最多 8 秒问一次，14 秒没回音就重新问。所以 20 秒没有消息才是真的断了：
   // 信号差一点、手机卡一下，都不该被当成掉线。
   const DEAD_MS = 20000; // 这么久没有消息，就当掉线了

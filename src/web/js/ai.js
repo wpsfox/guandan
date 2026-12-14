@@ -20,7 +20,7 @@
       passChance: 0.18,
       bombCaution: 0.65,
       partnerPass: true,
-      delay: [550, 1000],
+      delay: [850, 1400],
     },
     standard: {
       key: "standard",
@@ -29,7 +29,7 @@
       passChance: 0.06,
       bombCaution: 1.0,
       partnerPass: true,
-      delay: [600, 1150],
+      delay: [950, 1600],
     },
     challenge: {
       key: "challenge",
@@ -38,7 +38,7 @@
       passChance: 0.01,
       bombCaution: 1.15,
       partnerPass: true,
-      delay: [650, 1250],
+      delay: [1000, 1700],
     },
   };
 

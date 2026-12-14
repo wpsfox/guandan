@@ -322,7 +322,7 @@
     counterPending: false, // 开局前按了 9999：开局后自动打开
     cheatBuffer: "", // 连续按下的字母数字，用来认 8888 / 9999
     cheatAt: 0,
-    cheatDeal: null, // 8888：下一局单机起手两个大王 + 三副炸弹
+    cheatDeal: null, // 8888：下一局单机起手三副炸弹 + 随机大小王
     announcedHand: 0, // 这一局已经播报过的节点：头游、双下
     announcedFirst: false,
     announcedDouble: false,
@@ -1283,7 +1283,7 @@
       scheduleAI();
     }
     if (cheated) {
-      toast(`作弊码 8888 生效：${cheated.bigJokers} 个大王 · ${cheated.bombs} 副炸弹`);
+      toast(`作弊码 8888 生效：${cheated.bombs} 副炸弹 · ${cheated.jokers} 张王 · ${cheated.highCards} 张 10 以上`);
     }
   }
 
@@ -2711,7 +2711,7 @@
     state.autoPassTimer = setTimeout(() => {
       if (token !== state.autoPassToken || !canHumanAct()) return;
       passTurn("没有能压过桌面的牌，已自动不出");
-    }, 980);
+    }, 3000 + Math.floor(Math.random() * 350));
   }
 
   function queueRoundResult() {
@@ -5724,7 +5724,7 @@
   }
 
   /* ============================ 作弊码 ============================ */
-  // 8888：单机开局给自己两个大王 + 至少三副炸弹；9999：开关记牌器。
+  // 8888：单机开局给自己三副炸弹 + 随机大小王和大牌；9999：开关记牌器。
   // 连续输入，不占输入框；在名字框里打字时不会误触发。
 
   function isTypingTarget(target) {
@@ -5747,13 +5747,13 @@
         return;
       }
       Online.net.act({ type: "cheat", code: "8888" }).then((result) => {
-        if (result.ok) toast("8888 已生效：这局发牌时两个大王 + 三副炸弹");
+        if (result.ok) toast("8888 已生效：这局发牌时三副炸弹 + 随机大小王");
         else toast(result.error || "8888 没能生效", true);
       });
       return;
     }
     state.cheatDeal = "rich";
-    toast(state.game ? "8888 已记下：下次重新开局两个大王 + 三副炸弹" : "8888 已生效：下一局两个大王 + 三副炸弹");
+    toast(state.game ? "8888 已记下：下次重新开局三副炸弹 + 随机大小王" : "8888 已生效：下一局三副炸弹 + 随机大小王");
   }
 
   function cheatCounter() {

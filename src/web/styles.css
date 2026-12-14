@@ -1425,7 +1425,7 @@ input, textarea { font: inherit; }
 
 .seat-north .pass-bubble { left: calc(100% + 10px); top: 50%; translate: 0 -50%; transform-origin: 0 50%; }
 .seat-west .pass-bubble, .seat-east .pass-bubble { top: calc(100% + 8px); left: 50%; translate: -50% 0; }
-.seat-south .pass-bubble { bottom: calc(100% + 30px); left: 50%; translate: -50% 0; transform-origin: 50% 100%; }
+.seat-south .pass-bubble { left: calc(100% + 8px); top: 50%; bottom: auto; translate: 0 -50%; transform-origin: 0 50%; }
 
 /* 明牌区 */
 .peek-hand {
