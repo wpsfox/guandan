@@ -320,8 +320,6 @@
     tributeRecommend: null, // { card, reason }：最不拆牌、点数最小的还贡建议
     counterOpen: false, // 9999 记牌器
     counterPending: false, // 开局前按了 9999：开局后自动打开
-    cheatBuffer: "", // 连续按下的字母数字，用来认 7777 / 8888 / 9999
-    cheatAt: 0,
     cheatDeal: null, // 7777 / 8888：下一局单机起手用哪个作弊码
     announcedHand: 0, // 这一局已经播报过的节点：头游、双下
     announcedFirst: false,
@@ -5730,23 +5728,15 @@
   // 7777 / 8888：单机开局给自己保底炸弹 + 随机王和大牌；9999：开关记牌器。
   // 连续输入，不占输入框；在名字框里打字时不会误触发。
 
-  function isTypingTarget(target) {
-    return !!(
-      target &&
-      (target.closest?.("input, textarea, select, [contenteditable='true'], [contenteditable='']") ||
-        target.isContentEditable)
-    );
-  }
-
   function cheatBoost(code) {
     const label =
       code === "7777"
-        ? "2~5 副炸弹 + 3~4 张王/逢人配"
-        : "3~6 副炸弹 + 4~5 张王/逢人配";
+        ? "2~5 副炸弹 + 3~4 张王/逢人配，10 以下散牌 1~3 张"
+        : "3~6 副炸弹 + 4~5 张王/逢人配，10 以下散牌 1 张";
     if (Online.net) {
       // 联机由服务器发牌：客户端只把“哪一局要这个码”交给服务器，发完牌服务器就清掉。
       if (!Online.view || Online.view.me.seat == null) {
-        toast(`先在大厅入座，再按 ${code}`, true);
+        toast(`先在大厅入座，再连点 ${code} 对应的位置`, true);
         return;
       }
       const next = Online.inGame || Online.view.room.stage !== "lobby";
@@ -5757,7 +5747,7 @@
       return;
     }
     state.cheatDeal = code;
-    toast(`${code} 已记下：下一局发牌时生效，只此一局`);
+    toast(`${code} 已记下：下一局发牌时生效，只此一局（${label}）`);
   }
 
   function cheatCounter() {
@@ -5767,36 +5757,44 @@
       return;
     }
     setCounterOpen(!state.counterOpen);
-    toast(state.counterOpen ? "记牌器已打开（再按 9999 关闭）" : "记牌器已关闭");
+    toast(state.counterOpen ? "记牌器已打开（再连点 4 下关闭）" : "记牌器已关闭");
   }
 
-  function onCheatKey(event) {
-    if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.repeat) return;
-    if (isTypingTarget(event.target)) return;
-    const key = event.key;
-    if (!key || key.length !== 1 || !/[a-zA-Z0-9]/.test(key)) {
-      state.cheatBuffer = "";
-      return;
-    }
-    const now = Date.now();
-    if (now - state.cheatAt > 2000) state.cheatBuffer = "";
-    state.cheatAt = now;
-    state.cheatBuffer = (state.cheatBuffer + key.toUpperCase()).slice(-8);
-    if (state.cheatBuffer.endsWith("7777")) {
-      state.cheatBuffer = "";
-      cheatBoost("7777");
-    } else if (state.cheatBuffer.endsWith("8888")) {
-      state.cheatBuffer = "";
-      cheatBoost("8888");
-    } else if (state.cheatBuffer.endsWith("9999")) {
-      state.cheatBuffer = "";
-      cheatCounter();
-    }
+  /** 连点指定位置 4 下（1.5 秒内）触发对应作弊码；手机和电脑都一样。 */
+  function bindSecretTaps() {
+    const taps = new Map();
+    const tap = (key, action) => {
+      const now = Date.now();
+      const item = taps.get(key);
+      if (!item || now - item.last > 1500) {
+        taps.set(key, { count: 1, last: now });
+        return;
+      }
+      item.count += 1;
+      item.last = now;
+      if (item.count >= 4) {
+        taps.delete(key);
+        haptic(false);
+        action();
+      }
+    };
+    const bind = (selector, key, action) => {
+      const el = document.querySelector(selector);
+      if (!el) return;
+      el.addEventListener("click", (event) => {
+        event.preventDefault();
+        tap(key, action);
+      });
+    };
+    bind("#round-title", "7777", () => cheatBoost("7777")); // 左上角“第 X 局”连点 4 下
+    bind("#level-team-0", "8888", () => cheatBoost("8888")); // 第一个级牌连点 4 下
+    bind("#level-team-1", "9999", () => cheatCounter()); // 第二个级牌连点 4 下
   }
 
   /* ============================ 初始化 ============================ */
 
   function bindEvents() {
+    bindSecretTaps();
     $("#start-known-btn")?.addEventListener("click", () => {
       Sound.ensure();
       Sound.select();
@@ -5956,7 +5954,6 @@
         pointerId: event.pointerId,
         mode: !startSelected,
         startSelected,
-        baseSelected: new Set(state.selected),
         visited: new Set([card.dataset.id]),
         startId: card.dataset.id,
         lastTargetId: card.dataset.id,
@@ -5989,23 +5986,16 @@
       // 起手那张原来没选中时，说明是一次新的拖选：把之前选的别的牌放掉，只留这一片。
       if (!handDrag.dragStarted) {
         const moved = Math.hypot(event.clientX - handDrag.startX, event.clientY - handDrag.startY);
-        if (moved > 4) {
+        if (moved > 8) {
           handDrag.dragStarted = true;
           handDrag.mode = true;
           handDrag.applied = null;
           state.hintIds.clear();
+          // 起手那张如果原来是选中的（比如刚按过“提示”自动选了几张），
+          // pointerdown 已经把它取消了，这里补回来继续选。之前选中的其他牌一律保留：
+          // 点一张再点另一张时，先点的那张不能自己掉下去。
           if (handDrag.startSelected) {
             adjustHandDrag(handDrag.startId, true);
-          } else {
-            let changed = false;
-            for (const id of handDrag.baseSelected) {
-              if (id !== handDrag.startId && state.selected.delete(id)) changed = true;
-            }
-            if (changed) {
-              syncHandSelectionClasses();
-              layoutHand();
-              syncActions();
-            }
           }
         }
       }
@@ -6233,7 +6223,6 @@
     });
 
     document.addEventListener("keydown", onKeyDown);
-    document.addEventListener("keydown", onCheatKey);
     window.addEventListener("resize", () => {
       layoutHand();
       relayoutTrick();

@@ -1650,7 +1650,7 @@
     }
 
     // 3) 剩下的位置换成 10 以上的牌；7777 允许留最多 2 张低点散牌
-    const lowAllowance = code === "7777" ? Math.floor(rng() * 3) : 0;
+    const lowAllowance = code === "7777" ? 1 + Math.floor(rng() * 3) : 1;
     guard = 0;
     while (guard++ < 30 && ordinaryLowCount() > lowAllowance) {
       const low = me.hand.find((card) => {
@@ -1718,6 +1718,41 @@
         )
         .sort((a, b) => b.rank - a.rank || a.deck - b.deck)[0];
       if (!high || !swapOut(low, high)) break;
+    }
+
+    // 5) 保底留 1 张能还贡的低点散牌；7777 允许 1~3 张，8888 固定 1 张
+    guard = 0;
+    while (ordinaryLowCount() < 1 && guard++ < 4) {
+      let highs = me.hand.filter(
+        (card) =>
+          card.rank >= 10 &&
+          card.rank < 16 &&
+          !isWild(card, level) &&
+          me.hand.filter((item) => item.rank === card.rank).length < 4
+      );
+      // 大牌全都四张成炸弹、又没有别的散牌时，可以拆一副高点数炸弹来换低点散牌，
+      // 但前提是拆完仍然不少于保底炸弹数。
+      if (!highs.length && countBombs() > minBombs) {
+        highs = me.hand.filter((card) => card.rank >= 10 && card.rank < 16 && !isWild(card, level));
+      }
+      const high = highs.sort(
+        (a, b) => rankPower(a.rank, level) - rankPower(b.rank, level) || b.rank - a.rank
+      )[0];
+      if (!high) break;
+      const low = otherPlayers()
+        .flatMap((player) => player.hand)
+        .filter(
+          (card) =>
+            card.rank >= 2 &&
+            card.rank <= 9 &&
+            card.rank !== level &&
+            !isWild(card, level) &&
+            me.hand.filter((item) => item.rank === card.rank).length < 3
+        )
+        .sort((a, b) => a.rank - b.rank || a.deck - b.deck)[0];
+      if (!low) break;
+      protectedIds.delete(high.id);
+      if (!swapOut(high, low)) break;
     }
 
     for (const player of game.players) player.hand = sortHand(player.hand, game.level);

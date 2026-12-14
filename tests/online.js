@@ -517,7 +517,7 @@ console.log("7777 / 8888 作弊码……");
   check(specials >= 4 && specials <= 5, `8888 应该给 4~5 张王/逢人配，现在 ${specials} 张`);
   check(bombs >= 3 && bombs <= 6, `8888 应该给 3~6 副炸弹，现在 ${bombs} 副`);
   check(high >= 10, `8888 应该尽量多给 10 以上的大牌，现在 ${high} 张`);
-  check(lowSingles === 0, `8888 不该有 10 以下的散牌，现在 ${lowSingles} 张`);
+  check(lowSingles === 1, `8888 应该留恰好 1 张 10 以下散牌，现在 ${lowSingles} 张`);
   check(table.game.players.every((player) => player.hand.length === 27), "换牌后四家仍然各 27 张");
   const ids = table.game.players.flatMap((player) => player.hand.map((card) => card.id));
   check(new Set(ids).size === ids.length, "换牌后整副牌不能重复");
@@ -540,7 +540,7 @@ console.log("7777 / 8888 作弊码……");
     .reduce((sum, [, count]) => sum + count, 0);
   check(bombs >= 2 && bombs <= 5, `7777 应该给 2~5 副炸弹，现在 ${bombs} 副`);
   check(specials >= 3 && specials <= 4, `7777 应该给 3~4 张王/逢人配，现在 ${specials} 张`);
-  check(lowSingles <= 2, `7777 的 10 以下散牌最多 2 张，现在 ${lowSingles} 张`);
+  check(lowSingles >= 1 && lowSingles <= 3, `7777 的 10 以下散牌应该 1~3 张，现在 ${lowSingles} 张`);
 }
 {
   const table = new T.Table({ rng: mulberry32(8899) });

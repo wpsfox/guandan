@@ -1084,6 +1084,11 @@ input, textarea { font: inherit; }
   font-size: 17px;
   letter-spacing: 0.1em;
   white-space: nowrap;
+  /* 作弊码入口：连点 4 下；手机上避免双击缩放/选中文字 */
+  touch-action: manipulation;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .level-board { display: flex; align-items: center; gap: 14px; }
@@ -1098,6 +1103,10 @@ input, textarea { font: inherit; }
   border-radius: 10px;
   background: rgba(3, 25, 18, 0.44);
   transition: border-color 0.3s, background 0.3s, box-shadow 0.3s;
+  touch-action: manipulation;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .level-team.is-active { border-color: rgba(216, 181, 109, 0.5); background: rgba(216, 181, 109, 0.09); box-shadow: 0 0 22px rgba(216, 181, 109, 0.08); }
