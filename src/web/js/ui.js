@@ -5789,6 +5789,32 @@
     bind("#round-title", "7777", () => cheatBoost("7777")); // 左上角“第 X 局”连点 4 下
     bind("#level-team-0", "8888", () => cheatBoost("8888")); // 第一个级牌连点 4 下
     bind("#level-team-1", "9999", () => cheatCounter()); // 第二个级牌连点 4 下
+
+    // 电脑上保留数字键作为备用（手机用上面的连点）；在名字输入框里不会误触发
+    let keyBuffer = "";
+    let keyAt = 0;
+    document.addEventListener("keydown", (event) => {
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.repeat) return;
+      const target = event.target;
+      if (target && (target.closest?.("input, textarea, select, [contenteditable='true'], [contenteditable='']") || target.isContentEditable)) return;
+      const key = event.key;
+      if (!key || key.length !== 1 || !/[a-zA-Z0-9]/.test(key)) {
+        keyBuffer = "";
+        return;
+      }
+      const now = Date.now();
+      if (now - keyAt > 1500) keyBuffer = "";
+      keyAt = now;
+      keyBuffer = (keyBuffer + key.toUpperCase()).slice(-8);
+      for (const code of ["7777", "8888", "9999"]) {
+        if (!keyBuffer.endsWith(code)) continue;
+        keyBuffer = "";
+        haptic(false);
+        if (code === "9999") cheatCounter();
+        else cheatBoost(code);
+        break;
+      }
+    });
   }
 
   /* ============================ 初始化 ============================ */
