@@ -750,7 +750,7 @@
     // 大小王：牌面图片单独放一层（不靠 background-blend-mode，老手机浏览器也能显示），
     // 上面罩一层很淡的奶色，和别的牌色调一致；左上角的“大王/小王”照旧。
     const art = joker
-      ? `<span class="pc-art ${card.rank === 17 ? "big" : "small"}" aria-hidden="true"></span>`
+      ? `<span class="pc-joker-fallback" aria-hidden="true" style="position:absolute;inset:0;display:grid;place-items:center;font-family:var(--font-display),serif;font-size:calc(var(--card-w) * 0.24);letter-spacing:0.08em;color:${card.rank === 17 ? "#b6352e" : "#1f2b25"};background:radial-gradient(circle at 50% 42%,#fffdf7,#f1e3c8 72%,#e4d3b2);">${card.rank === 17 ? "大王" : "小王"}</span><span class="pc-art ${card.rank === 17 ? "big" : "small"}" aria-hidden="true"></span>`
       : "";
     const corner = joker
       ? `<span class="pc-corner tl"><b>${label}</b><i>王</i></span>`

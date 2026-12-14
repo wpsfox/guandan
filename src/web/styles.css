@@ -885,6 +885,24 @@ input, textarea { font: inherit; }
 }
 .playing-card .pc-art.big { background-image: url("assets/joker-big.png"); }
 .playing-card .pc-art.small { background-image: url("assets/joker-small.png"); }
+.playing-card .pc-joker-fallback {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  display: grid;
+  place-items: center;
+  border-radius: inherit;
+  font-family: var(--font-display);
+  font-size: calc(var(--card-w) * 0.24);
+  letter-spacing: 0.08em;
+  color: #b6352e;
+  background: radial-gradient(circle at 50% 42%, #fffdf7, #f1e3c8 72%, #e4d3b2);
+  pointer-events: none;
+}
+.playing-card.joker.small .pc-joker-fallback { color: #1f2b25; }
+.playing-card .pc-art { z-index: 1; }
+.playing-card .pc-corner { z-index: 2; }
+.playing-card .pc-badge { z-index: 3; }
 
 .playing-card.joker::before { border-color: rgba(160, 121, 48, 0.16); }
 .playing-card.joker::after { border-color: rgba(160, 121, 48, 0.38); }
