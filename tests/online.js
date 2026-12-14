@@ -495,7 +495,7 @@ sectionDone("散场");
 sectionDone("旧局重新组局");
 
 /* ---------- 8888：联机大厅里也能给指定座位凑好牌 ---------- */
-console.log("8888 作弊码……");
+console.log("7777 / 8888 作弊码……");
 {
   const table = new T.Table({ rng: mulberry32(8888) });
   const a = table.join({ name: "甲" });
@@ -509,21 +509,44 @@ console.log("8888 作弊码……");
   const bombs = [...counts.entries()].filter(([rank, count]) => rank < 16 && count >= 4).length;
   const jokers = hand.filter((card) => card.rank >= 16).length;
   const high = hand.filter((card) => card.rank >= 10).length;
-  check(jokers >= 1 && jokers <= 4, `8888 应该给随机 1~4 张王，现在 ${jokers} 张`);
+  const lowSingles = [...counts.entries()]
+    .filter(([rank, count]) => rank < 10 && count > 0 && count < 4)
+    .reduce((sum, [, count]) => sum + count, 0);
+  check(jokers === 3, `8888 应该恰好给 3 张王，现在 ${jokers} 张`);
   check(bombs >= 3, `8888 应该至少给三副炸弹，现在 ${bombs} 副`);
   check(high >= 10, `8888 应该尽量多给 10 以上的大牌，现在 ${high} 张`);
+  check(lowSingles === 0, `8888 不该有 10 以下的散牌，现在 ${lowSingles} 张`);
   check(table.game.players.every((player) => player.hand.length === 27), "换牌后四家仍然各 27 张");
   const ids = table.game.players.flatMap((player) => player.hand.map((card) => card.id));
   check(new Set(ids).size === ids.length, "换牌后整副牌不能重复");
 }
 {
+  const table = new T.Table({ rng: mulberry32(7777) });
+  const a = table.join({ name: "甲" });
+  table.act(a.id, { type: "cheat", code: "7777" });
+  table.act(a.id, { type: "start" });
+  const hand = table.game.players[0].hand;
+  const counts = new Map();
+  for (const card of hand) counts.set(card.rank, (counts.get(card.rank) || 0) + 1);
+  const bombs = [...counts.entries()].filter(([rank, count]) => rank < 16 && count >= 4).length;
+  const jokers = hand.filter((card) => card.rank >= 16).length;
+  const lowSingles = [...counts.entries()]
+    .filter(([rank, count]) => rank < 10 && count > 0 && count < 4)
+    .reduce((sum, [, count]) => sum + count, 0);
+  check(bombs >= 2, `7777 应该至少给两副炸弹，现在 ${bombs} 副`);
+  check(jokers >= 2 && jokers <= 4, `7777 应该给随机 2~4 张王，现在 ${jokers} 张`);
+  check(lowSingles === 0, `7777 不该有 10 以下的散牌，现在 ${lowSingles} 张`);
+}
+{
   const table = new T.Table({ rng: mulberry32(8899) });
   const a = table.join({ name: "甲" });
   table.act(a.id, { type: "start" });
-  const late = table.act(a.id, { type: "cheat", code: "8888" });
-  check(late.ok === false, "开局后不能再按 8888 改这一局的手牌");
+  for (const code of ["7777", "8888"]) {
+    const late = table.act(a.id, { type: "cheat", code });
+    check(late.ok === false, `开局后不能再按 ${code} 改这一局的手牌`);
+  }
 }
-sectionDone("8888 作弊码");
+sectionDone("7777 / 8888 作弊码");
 
 /* ---------- 6. 掉线判定的余量；暂离；电脑接手前多等几秒 ---------- */
 console.log("掉线的余量、暂离……");

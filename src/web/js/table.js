@@ -118,7 +118,7 @@
       this.stage = "lobby"; // lobby | playing | roundOver | matchOver
       this.stageAt = 0;
       this.ready = new Set();
-      this.cheatSeats = new Set(); // 大厅里按了 8888、等开局发牌的座位
+      this.cheatSeats = new Map(); // 大厅里按了 7777/8888 的座位 → 作弊码
       this.botDue = new Map(); // 哪个座位轮到电脑代打、什么时候出
       this.holdUntil = 0; // 发牌后先让动画播完，电脑再动手
       this.emptySince = null; // 牌桌上一个人都没有，是从什么时候开始的
@@ -539,8 +539,8 @@
       this.syncNames();
       this.syncHumans();
       this.game.startMatch();
-      for (const seat of this.cheatSeats) {
-        if (this.seats[seat] && this.seats[seat].kind === "human") E.boostOpeningHand(this.game, seat);
+      for (const [seat, code] of this.cheatSeats) {
+        if (this.seats[seat] && this.seats[seat].kind === "human") E.boostOpeningHand(this.game, seat, { code });
       }
       this.cheatSeats.clear();
       this.beginHand();
@@ -581,8 +581,8 @@
       if (type === "cheat") {
         if (!seat) return { ok: false, error: "先入座，再按 8888" };
         if (this.stage !== "lobby") return { ok: false, error: "8888 只能在大厅、开局前使用" };
-        if (action.code !== "8888") return { ok: false, error: "作弊码不对" };
-        this.cheatSeats.add(seat.seat);
+        if (action.code !== "7777" && action.code !== "8888") return { ok: false, error: "作弊码不对" };
+        this.cheatSeats.set(seat.seat, action.code);
         return { ok: true, pending: true };
       }
 

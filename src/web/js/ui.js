@@ -320,9 +320,9 @@
     tributeRecommend: null, // { card, reason }：最不拆牌、点数最小的还贡建议
     counterOpen: false, // 9999 记牌器
     counterPending: false, // 开局前按了 9999：开局后自动打开
-    cheatBuffer: "", // 连续按下的字母数字，用来认 8888 / 9999
+    cheatBuffer: "", // 连续按下的字母数字，用来认 7777 / 8888 / 9999
     cheatAt: 0,
-    cheatDeal: null, // 8888：下一局单机起手三副炸弹 + 随机大小王
+    cheatDeal: null, // 7777 / 8888：下一局单机起手用哪个作弊码
     announcedHand: 0, // 这一局已经播报过的节点：头游、双下
     announcedFirst: false,
     announcedDouble: false,
@@ -1221,11 +1221,12 @@
 
   /* ============================ 开局 ============================ */
 
-  /** 8888：发完牌后按引擎里的同一套算法凑两个大王 + 三副炸弹。 */
+  /** 7777 / 8888：发完牌后按引擎里的同一套算法发牌。 */
   function applyOpeningCheat(game) {
-    if (!state.cheatDeal || !game) return null;
+    const code = state.cheatDeal;
+    if ((code !== "7777" && code !== "8888") || !game) return null;
     const seat = (game.options.humanSeats && game.options.humanSeats[0]) ?? 0;
-    const result = E.boostOpeningHand(game, seat);
+    const result = E.boostOpeningHand(game, seat, { code });
     state.cheatDeal = null;
     return result;
   }
@@ -1283,7 +1284,9 @@
       scheduleAI();
     }
     if (cheated) {
-      toast(`作弊码 8888 生效：${cheated.bombs} 副炸弹 · ${cheated.jokers} 张王 · ${cheated.highCards} 张 10 以上`);
+      toast(
+        `作弊码 ${cheated.code} 生效：${cheated.bombs} 副炸弹 · ${cheated.jokers} 张王 · ${cheated.highCards} 张 10 以上`
+      );
     }
   }
 
@@ -1605,7 +1608,7 @@
       .join("");
     if (totalEl) {
       const sum = ranks.reduce((total, rank) => total + remaining.get(rank), 0);
-      totalEl.textContent = `一共 ${sum} 张还没出现 · 红色 = 可能有炸弹`;
+      totalEl.textContent = `一共 ${sum} 张`;
     }
   }
 
@@ -3409,6 +3412,7 @@
       showMatch();
       return;
     }
+    const cheated = applyOpeningCheat(game);
     const firstHuman = state.humanSeats.find((s) => game.players[s].hand.length) ?? state.humanSeats[0];
     state.viewSeat = game.turn != null && game.players[game.turn]?.isHuman ? game.turn : firstHuman;
     state.lastHumanSeat = state.viewSeat;
@@ -3421,6 +3425,11 @@
     Sound.deal();
     saveGame();
     beginHand();
+    if (cheated) {
+      toast(
+        `作弊码 ${cheated.code} 生效：${cheated.bombs} 副炸弹 · ${cheated.jokers} 张王 · ${cheated.highCards} 张 10 以上`
+      );
+    }
   }
 
   function showMatch() {
@@ -5724,7 +5733,7 @@
   }
 
   /* ============================ 作弊码 ============================ */
-  // 8888：单机开局给自己三副炸弹 + 随机大小王和大牌；9999：开关记牌器。
+  // 7777 / 8888：单机开局给自己保底炸弹 + 随机王和大牌；9999：开关记牌器。
   // 连续输入，不占输入框；在名字框里打字时不会误触发。
 
   function isTypingTarget(target) {
@@ -5735,25 +5744,29 @@
     );
   }
 
-  function cheatRich() {
+  function cheatBoost(code) {
+    const label =
+      code === "7777"
+        ? "至少 2 副炸弹 + 随机 2~4 张王"
+        : "至少 3 副炸弹 + 3 张王";
     if (Online.net) {
-      // 联机由服务器发牌：在大厅把 8888 交给服务器，等房主开局时服务器给这个座位发好牌
+      // 联机由服务器发牌：在大厅把作弊码交给服务器，等房主开局时服务器给这个座位发好牌
       if (Online.inGame) {
-        toast("8888 只能在大厅、开局前用；这一局结束后回大厅再按", true);
+        toast(`${code} 只能在大厅、开局前用；这一局结束后回大厅再按`, true);
         return;
       }
       if (!Online.view || Online.view.me.seat == null) {
-        toast("先在大厅入座，再按 8888", true);
+        toast(`先在大厅入座，再按 ${code}`, true);
         return;
       }
-      Online.net.act({ type: "cheat", code: "8888" }).then((result) => {
-        if (result.ok) toast("8888 已生效：这局发牌时三副炸弹 + 随机大小王");
-        else toast(result.error || "8888 没能生效", true);
+      Online.net.act({ type: "cheat", code }).then((result) => {
+        if (result.ok) toast(`${code} 已生效：这局发牌时${label}`);
+        else toast(result.error || `${code} 没能生效`, true);
       });
       return;
     }
-    state.cheatDeal = "rich";
-    toast(state.game ? "8888 已记下：下次重新开局三副炸弹 + 随机大小王" : "8888 已生效：下一局三副炸弹 + 随机大小王");
+    state.cheatDeal = code;
+    toast(state.game ? `${code} 已记下：下一局${label}` : `${code} 已生效：下一局${label}`);
   }
 
   function cheatCounter() {
@@ -5778,9 +5791,12 @@
     if (now - state.cheatAt > 2000) state.cheatBuffer = "";
     state.cheatAt = now;
     state.cheatBuffer = (state.cheatBuffer + key.toUpperCase()).slice(-8);
-    if (state.cheatBuffer.endsWith("8888")) {
+    if (state.cheatBuffer.endsWith("7777")) {
       state.cheatBuffer = "";
-      cheatRich();
+      cheatBoost("7777");
+    } else if (state.cheatBuffer.endsWith("8888")) {
+      state.cheatBuffer = "";
+      cheatBoost("8888");
     } else if (state.cheatBuffer.endsWith("9999")) {
       state.cheatBuffer = "";
       cheatCounter();
