@@ -319,6 +319,7 @@
     tributeOrder: [], // 还贡牌当前从左到右的牌 id，键盘/手柄按这个顺序走
     tributeRecommend: null, // { card, reason }：最不拆牌、点数最小的还贡建议
     counterOpen: false, // 9999 记牌器
+    counterPending: false, // 开局前按了 9999：开局后自动打开
     cheatBuffer: "", // 连续按下的字母数字，用来认 8888 / 9999
     cheatAt: 0,
     cheatDeal: null, // 8888：下一局单机起手两个大王 + 三副炸弹
@@ -1220,80 +1221,13 @@
 
   /* ============================ 开局 ============================ */
 
-  /**
-   * 8888：单机开局给自己两个大王 + 至少三副炸弹。
-   * 只在发完牌、进入出牌前调用；换牌保持四家各 27 张、整副牌不重复。
-   */
+  /** 8888：发完牌后按引擎里的同一套算法凑两个大王 + 三副炸弹。 */
   function applyOpeningCheat(game) {
     if (!state.cheatDeal || !game) return null;
     const seat = (game.options.humanSeats && game.options.humanSeats[0]) ?? 0;
-    const me = game.players[seat];
-    if (!me) return null;
-    const protectedIds = new Set();
-    const protect = (card) => protectedIds.add(card.id);
-    me.hand.filter((card) => card.rank === 17).forEach(protect);
-
-    // 先找 3 个能凑成炸弹的点数：优先用自己手里已经快凑齐的，少拆别家
-    const candidates = [];
-    for (let rank = 2; rank <= 14; rank++) {
-      const total = game.players.reduce((sum, player) => sum + player.hand.filter((card) => card.rank === rank).length, 0);
-      const mine = me.hand.filter((card) => card.rank === rank).length;
-      if (total >= 4) candidates.push({ rank, mine, need: Math.max(0, 4 - mine) });
-    }
-    candidates.sort((a, b) => a.need - b.need || a.rank - b.rank);
-    const bombRanks = candidates.slice(0, 3).map((item) => item.rank);
-    for (const rank of bombRanks) {
-      me.hand.filter((card) => card.rank === rank).forEach(protect);
-    }
-
-    const spare = () =>
-      me.hand
-        .filter((card) => !protectedIds.has(card.id))
-        .sort((a, b) => E.rankPower(a.rank, game.level) - E.rankPower(b.rank, game.level) || a.rank - b.rank);
-
-    const steal = (card) => {
-      if (!card || protectedIds.has(card.id)) return false;
-      const donor = game.players.find((player) => player.seat !== seat && player.hand.includes(card));
-      const swap = spare()[0];
-      if (!donor || !swap) return false;
-      const from = donor.hand.indexOf(card);
-      const to = me.hand.indexOf(swap);
-      if (from < 0 || to < 0) return false;
-      donor.hand[from] = swap;
-      me.hand[to] = card;
-      protect(card);
-      return true;
-    };
-
-    // 每个点数凑到 4 张；再凑两个大王
-    for (const rank of bombRanks) {
-      let count = me.hand.filter((card) => card.rank === rank).length;
-      while (count < 4) {
-        const fromOther = game.players
-          .filter((player) => player.seat !== seat)
-          .flatMap((player) => player.hand.filter((card) => card.rank === rank))
-          .find((card) => !protectedIds.has(card.id));
-        if (!fromOther || !steal(fromOther)) break;
-        count++;
-      }
-    }
-    let bigJokers = me.hand.filter((card) => card.rank === 17).length;
-    while (bigJokers < 2) {
-      const fromOther = game.players
-        .filter((player) => player.seat !== seat)
-        .flatMap((player) => player.hand.filter((card) => card.rank === 17))
-        .find((card) => !protectedIds.has(card.id));
-      if (!fromOther || !steal(fromOther)) break;
-      bigJokers++;
-    }
-
-    for (const player of game.players) player.hand = E.sortHand(player.hand, game.level);
-    const bombs = [];
-    for (let rank = 2; rank <= 14; rank++) {
-      if (me.hand.filter((card) => card.rank === rank).length >= 4) bombs.push(rank);
-    }
+    const result = E.boostOpeningHand(game, seat);
     state.cheatDeal = null;
-    return { bigJokers: me.hand.filter((card) => card.rank === 17).length, bombs: bombs.length };
+    return result;
   }
 
   function startGame(beginner) {
@@ -1336,6 +1270,10 @@
     rollAvatars();
     showScreen("game");
     renderGame();
+    if (state.counterPending) {
+      state.counterPending = false;
+      setCounterOpen(true);
+    }
     dealAnimation();
     Sound.deal();
     saveGame();
@@ -3557,6 +3495,7 @@
     state.hintIds.clear();
     closeAllOverlays();
     closeTutorial(true);
+    state.counterPending = false;
     setCounterOpen(false);
   }
 
@@ -5798,7 +5737,19 @@
 
   function cheatRich() {
     if (Online.net) {
-      toast("联机对局的牌由服务器发，8888 只在单机生效", true);
+      // 联机由服务器发牌：在大厅把 8888 交给服务器，等房主开局时服务器给这个座位发好牌
+      if (Online.inGame) {
+        toast("8888 只能在大厅、开局前用；这一局结束后回大厅再按", true);
+        return;
+      }
+      if (!Online.view || Online.view.me.seat == null) {
+        toast("先在大厅入座，再按 8888", true);
+        return;
+      }
+      Online.net.act({ type: "cheat", code: "8888" }).then((result) => {
+        if (result.ok) toast("8888 已生效：这局发牌时两个大王 + 三副炸弹");
+        else toast(result.error || "8888 没能生效", true);
+      });
       return;
     }
     state.cheatDeal = "rich";
@@ -5807,7 +5758,8 @@
 
   function cheatCounter() {
     if (!state.game) {
-      toast("先开一局，再按 9999 打开记牌器", true);
+      state.counterPending = !state.counterPending;
+      toast(state.counterPending ? "9999 已记下：开局后自动打开记牌器" : "已取消：开局时不自动打开记牌器");
       return;
     }
     setCounterOpen(!state.counterOpen);
@@ -7096,6 +7048,10 @@
       state.announcedFirst = game.finishOrder.length > 0;
       state.announcedDouble = !!game.roundResult?.doubleDown;
       renderGame();
+      if (state.counterPending) {
+        state.counterPending = false;
+        setCounterOpen(true);
+      }
       if (game.phase === "roundEnd") {
         queueRoundResult();
       } else if (!previous && game.players.some((player) => player.handCount < 27)) {

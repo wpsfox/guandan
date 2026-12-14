@@ -494,6 +494,34 @@ sectionDone("散场");
 }
 sectionDone("旧局重新组局");
 
+/* ---------- 8888：联机大厅里也能给指定座位凑好牌 ---------- */
+console.log("8888 作弊码……");
+{
+  const table = new T.Table({ rng: mulberry32(8888) });
+  const a = table.join({ name: "甲" });
+  const ok = table.act(a.id, { type: "cheat", code: "8888" });
+  check(ok.ok === true, "大厅里按 8888 应该被服务器接受");
+  const started = table.act(a.id, { type: "start" });
+  check(started.ok === true, "按了 8888 之后还能正常开局");
+  const hand = table.game.players[0].hand;
+  const counts = new Map();
+  for (const card of hand) counts.set(card.rank, (counts.get(card.rank) || 0) + 1);
+  const bombs = [...counts.entries()].filter(([rank, count]) => rank < 16 && count >= 4).length;
+  check(hand.filter((card) => card.rank === 17).length === 2, "8888 应该给两个大王");
+  check(bombs >= 3, `8888 应该至少给三副炸弹，现在 ${bombs} 副`);
+  check(table.game.players.every((player) => player.hand.length === 27), "换牌后四家仍然各 27 张");
+  const ids = table.game.players.flatMap((player) => player.hand.map((card) => card.id));
+  check(new Set(ids).size === ids.length, "换牌后整副牌不能重复");
+}
+{
+  const table = new T.Table({ rng: mulberry32(8899) });
+  const a = table.join({ name: "甲" });
+  table.act(a.id, { type: "start" });
+  const late = table.act(a.id, { type: "cheat", code: "8888" });
+  check(late.ok === false, "开局后不能再按 8888 改这一局的手牌");
+}
+sectionDone("8888 作弊码");
+
 /* ---------- 6. 掉线判定的余量；暂离；电脑接手前多等几秒 ---------- */
 console.log("掉线的余量、暂离……");
 {

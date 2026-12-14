@@ -1508,7 +1508,81 @@
     });
   }
 
+  /**
+   * 作弊 8888：给 seat 凑两个大王 + 至少三副炸弹。
+   * 单机和联机服务器共用；只改手牌，保持四家各 27 张、整副牌不重复。
+   * 返回 { bigJokers, bombs }。
+   */
+  function boostOpeningHand(game, seat) {
+    if (!game || !game.players || !game.players[seat]) return null;
+    const me = game.players[seat];
+    const protectedIds = new Set();
+    const protect = (card) => protectedIds.add(card.id);
+    me.hand.filter((card) => card.rank === 17).forEach(protect);
+
+    const candidates = [];
+    for (let rank = 2; rank <= 14; rank++) {
+      const total = game.players.reduce(
+        (sum, player) => sum + player.hand.filter((card) => card.rank === rank).length,
+        0
+      );
+      const mine = me.hand.filter((card) => card.rank === rank).length;
+      if (total >= 4) candidates.push({ rank, mine, need: Math.max(0, 4 - mine) });
+    }
+    candidates.sort((a, b) => a.need - b.need || a.rank - b.rank);
+    const bombRanks = candidates.slice(0, 3).map((item) => item.rank);
+    for (const rank of bombRanks) me.hand.filter((card) => card.rank === rank).forEach(protect);
+
+    const spare = () =>
+      me.hand
+        .filter((card) => !protectedIds.has(card.id))
+        .sort((a, b) => rankPower(a.rank, game.level) - rankPower(b.rank, game.level) || a.rank - b.rank);
+
+    const steal = (card) => {
+      if (!card || protectedIds.has(card.id)) return false;
+      const donor = game.players.find((player) => player.seat !== seat && player.hand.includes(card));
+      const swap = spare()[0];
+      if (!donor || !swap) return false;
+      const from = donor.hand.indexOf(card);
+      const to = me.hand.indexOf(swap);
+      if (from < 0 || to < 0) return false;
+      donor.hand[from] = swap;
+      me.hand[to] = card;
+      protect(card);
+      return true;
+    };
+
+    for (const rank of bombRanks) {
+      let count = me.hand.filter((card) => card.rank === rank).length;
+      while (count < 4) {
+        const fromOther = game.players
+          .filter((player) => player.seat !== seat)
+          .flatMap((player) => player.hand.filter((card) => card.rank === rank))
+          .find((card) => !protectedIds.has(card.id));
+        if (!fromOther || !steal(fromOther)) break;
+        count++;
+      }
+    }
+    let bigJokers = me.hand.filter((card) => card.rank === 17).length;
+    while (bigJokers < 2) {
+      const fromOther = game.players
+        .filter((player) => player.seat !== seat)
+        .flatMap((player) => player.hand.filter((card) => card.rank === 17))
+        .find((card) => !protectedIds.has(card.id));
+      if (!fromOther || !steal(fromOther)) break;
+      bigJokers++;
+    }
+
+    for (const player of game.players) player.hand = sortHand(player.hand, game.level);
+    const bombs = [];
+    for (let rank = 2; rank <= 14; rank++) {
+      if (me.hand.filter((card) => card.rank === rank).length >= 4) bombs.push(rank);
+    }
+    return { bigJokers: me.hand.filter((card) => card.rank === 17).length, bombs: bombs.length };
+  }
+
   return {
+    boostOpeningHand,
     SUITS,
     SUIT_MAP,
     RANKS,

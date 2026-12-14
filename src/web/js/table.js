@@ -118,6 +118,7 @@
       this.stage = "lobby"; // lobby | playing | roundOver | matchOver
       this.stageAt = 0;
       this.ready = new Set();
+      this.cheatSeats = new Set(); // 大厅里按了 8888、等开局发牌的座位
       this.botDue = new Map(); // 哪个座位轮到电脑代打、什么时候出
       this.holdUntil = 0; // 发牌后先让动画播完，电脑再动手
       this.emptySince = null; // 牌桌上一个人都没有，是从什么时候开始的
@@ -372,6 +373,7 @@
     leave(id) {
       const seat = this.seatOf(id);
       if (seat) {
+        this.cheatSeats.delete(seat.seat);
         if (this.stage === "lobby") {
           Object.assign(seat, {
             kind: null,
@@ -410,6 +412,7 @@
     /** 这一场散了，牌桌回到大厅。电脑让出位置；真人的座位和名字都留着，回来的人接着坐。 */
     abandon() {
       this.paused = false;
+      this.cheatSeats.clear();
       for (const seat of this.seats) {
         if (seat.kind === "bot") {
           Object.assign(seat, { kind: null, name: "", avatar: 0, connected: false, order: 0 });
@@ -536,6 +539,10 @@
       this.syncNames();
       this.syncHumans();
       this.game.startMatch();
+      for (const seat of this.cheatSeats) {
+        if (this.seats[seat] && this.seats[seat].kind === "human") E.boostOpeningHand(this.game, seat);
+      }
+      this.cheatSeats.clear();
       this.beginHand();
       this.changed(); // 开局本身不走规则引擎，得自己说一声“有变化”
     }
@@ -570,6 +577,14 @@
       this.touch(id); // 能发操作来，说明这个人还在线
       const seat = this.seatOf(id);
       const type = action.type;
+
+      if (type === "cheat") {
+        if (!seat) return { ok: false, error: "先入座，再按 8888" };
+        if (this.stage !== "lobby") return { ok: false, error: "8888 只能在大厅、开局前使用" };
+        if (action.code !== "8888") return { ok: false, error: "作弊码不对" };
+        this.cheatSeats.add(seat.seat);
+        return { ok: true, pending: true };
+      }
 
       if (type === "seat") {
         if (!seat || this.stage !== "lobby") return { ok: false, error: "只能在开局前换座" };
