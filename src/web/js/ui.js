@@ -5914,38 +5914,10 @@
       syncActions();
       return true;
     };
-    /**
-     * 立体理牌：拖选按“一片”算，不按鼠标经过的每一张算。
-     * 横着拖：从起手那列到当前列，每列取同一层的一张，正好连成顺子；
-     * 竖着拖：就在起手那一列里，从起手那层到当前层整段，正好是对子、三张、炸弹。
-     */
-    const applyStackRange = (drag, targetId) => {
-      const pos = state.handStackPos;
-      const cols = state.handStackCols;
+    /** 把一次拖拽算出的这批牌，按开始那张的状态整体加选/取消。 */
+    const applyDragIds = (drag, ids) => {
       const player = state.game && state.game.players[state.viewSeat];
-      if (!pos || !cols || !player) return false;
-      const start = pos.get(drag.startId);
-      const target = pos.get(targetId || drag.lastTargetId);
-      if (!start || !target) return false;
-      if (!drag.axis) {
-        if (Math.hypot(drag.lastX - drag.startX, drag.lastY - drag.startY) < 8) return false;
-        drag.axis = Math.abs(drag.lastX - drag.startX) >= Math.abs(drag.lastY - drag.startY) ? "x" : "y";
-      }
-      const ids = new Set();
-      if (drag.axis === "x") {
-        const from = Math.min(start.column, target.column);
-        const to = Math.max(start.column, target.column);
-        for (let column = from; column <= to; column++) {
-          const list = cols[column];
-          if (!list || !list.length) continue;
-          ids.add(list[Math.min(start.layer, list.length - 1)]);
-        }
-      } else {
-        const list = cols[start.column] || [];
-        const from = Math.min(start.layer, target.layer);
-        const to = Math.max(start.layer, target.layer);
-        for (let layer = from; layer <= to && layer < list.length; layer++) ids.add(list[layer]);
-      }
+      if (!player || !ids || !ids.size) return false;
       let changed = false;
       const applied = new Set(drag.applied || []);
       // 先把手已经拖出范围的牌退回拖拽前的状态
@@ -5985,6 +5957,50 @@
       return true;
     };
 
+    /**
+     * 立体理牌：拖选按“一片”算，不按鼠标经过的每一张算。
+     * 拖的是同一个点数（比如 5 张 A）时，无论横拖竖拖，整组一起选/取消，
+     * 不会再只选到其中 3、4 张；不同点数时：
+     * 横着拖：从起手那列到当前列，每列取同一层的一张，正好连成顺子；
+     * 竖着拖：就在起手那一列里，从起手那层到当前层整段，正好是对子、三张、炸弹。
+     */
+    const applyStackRange = (drag, targetId) => {
+      const pos = state.handStackPos;
+      const cols = state.handStackCols;
+      const player = state.game && state.game.players[state.viewSeat];
+      if (!pos || !cols || !player) return false;
+      const start = pos.get(drag.startId);
+      const target = pos.get(targetId || drag.lastTargetId);
+      if (!start || !target) return false;
+      const startCard = player.hand.find((card) => card.id === drag.startId);
+      const targetCard = player.hand.find((card) => card.id === (targetId || drag.lastTargetId));
+      // 同一个点数：整组都算拖到的范围（5 张 A 一定 5 张一起动）
+      if (startCard && targetCard && startCard.rank === targetCard.rank) {
+        const ids = new Set(player.hand.filter((card) => card.rank === startCard.rank).map((card) => card.id));
+        return applyDragIds(drag, ids);
+      }
+      if (!drag.axis) {
+        if (Math.hypot(drag.lastX - drag.startX, drag.lastY - drag.startY) < 8) return false;
+        drag.axis = Math.abs(drag.lastX - drag.startX) >= Math.abs(drag.lastY - drag.startY) ? "x" : "y";
+      }
+      const ids = new Set();
+      if (drag.axis === "x") {
+        const from = Math.min(start.column, target.column);
+        const to = Math.max(start.column, target.column);
+        for (let column = from; column <= to; column++) {
+          const list = cols[column];
+          if (!list || !list.length) continue;
+          ids.add(list[Math.min(start.layer, list.length - 1)]);
+        }
+      } else {
+        const list = cols[start.column] || [];
+        const from = Math.min(start.layer, target.layer);
+        const to = Math.max(start.layer, target.layer);
+        for (let layer = from; layer <= to && layer < list.length; layer++) ids.add(list[layer]);
+      }
+      return applyDragIds(drag, ids);
+    };
+
     $("#big-hand")?.addEventListener("pointerdown", (event) => {
       if (event.button !== 0) return;
       const card = event.target.closest(".playing-card");
@@ -5998,7 +6014,6 @@
       handDrag = {
         pointerId: event.pointerId,
         mode: !startSelected,
-        visited: new Set([card.dataset.id]),
         startId: card.dataset.id,
         lastTargetId: card.dataset.id,
         lastX: event.clientX,
@@ -6049,10 +6064,24 @@
         return;
       }
       if (!card) return;
-      const id = card.dataset.id;
-      if (handDrag.visited.has(id)) return;
-      handDrag.visited.add(id);
-      adjustHandDrag(id, handDrag.mode);
+      // 非立体理牌：按“起手那张 → 当前这张”在手牌顺序里的整段算，不靠移动经过的采样，
+      // 鼠标/手指扫得快也不会漏掉中间的牌。同一个点数的牌仍然整组算。
+      const player = state.game && state.game.players[state.viewSeat];
+      if (!player) return;
+      const startIndex = player.hand.findIndex((item) => item.id === handDrag.startId);
+      const targetIndex = player.hand.findIndex((item) => item.id === card.dataset.id);
+      if (startIndex < 0 || targetIndex < 0) return;
+      const ids = new Set();
+      const startCard = player.hand[startIndex];
+      const targetCard = player.hand[targetIndex];
+      if (startCard.rank === targetCard.rank) {
+        player.hand.filter((item) => item.rank === startCard.rank).forEach((item) => ids.add(item.id));
+      } else {
+        const from = Math.min(startIndex, targetIndex);
+        const to = Math.max(startIndex, targetIndex);
+        for (let index = from; index <= to; index++) ids.add(player.hand[index].id);
+      }
+      applyDragIds(handDrag, ids);
     });
     const endHandDrag = (event) => {
       if (!handDrag || event.pointerId !== handDrag.pointerId) return;
