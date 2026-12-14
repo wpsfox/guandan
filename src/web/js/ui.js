@@ -5765,6 +5765,40 @@
     toast(state.counterOpen ? "记牌器已打开（再连点 4 下关闭）" : "记牌器已关闭");
   }
 
+  /** 大厅里连点自己的头像/座位卡 4 下：弹出作弊码选择，手机联机也能用。 */
+  function openCheatMenu() {
+    document.querySelector(".cheat-overlay")?.remove();
+    const overlay = document.createElement("div");
+    overlay.className = "overlay cheat-overlay";
+    overlay.innerHTML = `
+      <div class="modal cheat-modal" role="dialog" aria-modal="true" aria-label="作弊码">
+        <p class="eyebrow small">CHEAT CODES</p>
+        <h2>作弊码</h2>
+        <p class="modal-sub">只对下一局生效，一次一局；手机和电脑通用。</p>
+        <div class="cheat-options">
+          <button class="table-btn primary" type="button" data-cheat="7777"><b>7777</b><small>2~5 副炸弹 · 3~4 张王/逢人配 · 低点散牌 1~3 张</small></button>
+          <button class="table-btn primary" type="button" data-cheat="8888"><b>8888</b><small>3~6 副炸弹 · 4~5 张王/逢人配 · 低点散牌 1 张</small></button>
+          <button class="table-btn ghost" type="button" data-cheat="9999"><b>9999</b><small>打开 / 关闭记牌器</small></button>
+        </div>
+        <button class="table-btn ghost cheat-close" type="button">关闭</button>
+      </div>
+    `;
+    document.body.appendChild(overlay);
+    const close = () => overlay.remove();
+    overlay.addEventListener("click", (event) => {
+      if (event.target === overlay) close();
+    });
+    overlay.querySelector(".cheat-close")?.addEventListener("click", close);
+    overlay.querySelectorAll("[data-cheat]").forEach((button) => {
+      button.addEventListener("click", () => {
+        const code = button.dataset.cheat;
+        close();
+        if (code === "9999") cheatCounter();
+        else cheatBoost(code);
+      });
+    });
+  }
+
   /** 连点指定位置 4 下（2.2 秒内）触发对应作弊码；手机和电脑都一样。 */
   function bindSecretTaps() {
     const taps = new Map();
@@ -5801,6 +5835,29 @@
     bind(".game-brand", "7777", () => cheatBoost("7777")); // 左上角“第 X 局”这一块，连点 4 下
     bind("#level-team-0", "8888", () => cheatBoost("8888")); // 第一个级牌，连点 4 下
     bind("#level-team-1", "9999", () => cheatCounter()); // 第二个级牌，连点 4 下
+
+    // 联机大厅没有“第几局”和级牌：连点自己的头像/座位卡 4 下，打开作弊码选择面板
+    const lobbySeats = document.querySelector("#lobby-seats");
+    lobbySeats?.addEventListener("click", (event) => {
+      if (event.target.closest("button, .link-btn")) return;
+      const seat = event.target.closest(".lobby-seat.is-me");
+      if (!seat) return;
+      event.preventDefault();
+      if (seat) flash(seat);
+      const now = Date.now();
+      const item = taps.get("lobby-avatar");
+      if (!item || now - item.last > 2200) {
+        taps.set("lobby-avatar", { count: 1, last: now });
+        return;
+      }
+      item.count += 1;
+      item.last = now;
+      if (item.count >= 4) {
+        taps.delete("lobby-avatar");
+        haptic(false);
+        openCheatMenu();
+      }
+    });
 
     // 电脑上保留数字键作为备用（手机用上面的连点）；在名字输入框里不会误触发
     let keyBuffer = "";
