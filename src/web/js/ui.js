@@ -5765,13 +5765,20 @@
     toast(state.counterOpen ? "记牌器已打开（再连点 4 下关闭）" : "记牌器已关闭");
   }
 
-  /** 连点指定位置 4 下（1.5 秒内）触发对应作弊码；手机和电脑都一样。 */
+  /** 连点指定位置 4 下（2.2 秒内）触发对应作弊码；手机和电脑都一样。 */
   function bindSecretTaps() {
     const taps = new Map();
-    const tap = (key, action) => {
+    const flash = (el) => {
+      el.classList.remove("is-secret-tap");
+      void el.offsetWidth;
+      el.classList.add("is-secret-tap");
+      setTimeout(() => el.classList.remove("is-secret-tap"), 280);
+    };
+    const tap = (key, action, el) => {
+      if (el) flash(el);
       const now = Date.now();
       const item = taps.get(key);
-      if (!item || now - item.last > 1500) {
+      if (!item || now - item.last > 2200) {
         taps.set(key, { count: 1, last: now });
         return;
       }
@@ -5788,12 +5795,12 @@
       if (!el) return;
       el.addEventListener("click", (event) => {
         event.preventDefault();
-        tap(key, action);
+        tap(key, action, el);
       });
     };
-    bind("#round-title", "7777", () => cheatBoost("7777")); // 左上角“第 X 局”连点 4 下
-    bind("#level-team-0", "8888", () => cheatBoost("8888")); // 第一个级牌连点 4 下
-    bind("#level-team-1", "9999", () => cheatCounter()); // 第二个级牌连点 4 下
+    bind(".game-brand", "7777", () => cheatBoost("7777")); // 左上角“第 X 局”这一块，连点 4 下
+    bind("#level-team-0", "8888", () => cheatBoost("8888")); // 第一个级牌，连点 4 下
+    bind("#level-team-1", "9999", () => cheatCounter()); // 第二个级牌，连点 4 下
 
     // 电脑上保留数字键作为备用（手机用上面的连点）；在名字输入框里不会误触发
     let keyBuffer = "";
@@ -5808,7 +5815,7 @@
         return;
       }
       const now = Date.now();
-      if (now - keyAt > 1500) keyBuffer = "";
+      if (now - keyAt > 2200) keyBuffer = "";
       keyAt = now;
       keyBuffer = (keyBuffer + key.toUpperCase()).slice(-8);
       for (const code of ["7777", "8888", "9999"]) {

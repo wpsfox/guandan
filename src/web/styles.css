@@ -4134,3 +4134,15 @@ body.is-phone .lobby-fullscreen {
   .turn-clock { right: -5px; bottom: -5px; font-size: 10px; padding: 0 4px 0 3px; }
   .turn-clock svg { width: 9px; height: 9px; }
 }
+
+
+/* 作弊码连点反馈：只闪一下金色轮廓，不显示文字 */
+.game-brand.is-secret-tap,
+.level-team.is-secret-tap {
+  border-radius: 10px;
+  animation: secretTap 0.28s ease-out;
+}
+@keyframes secretTap {
+  0% { box-shadow: 0 0 0 1px rgba(255, 226, 156, 0.8), 0 0 18px rgba(216, 181, 109, 0.35); }
+  100% { box-shadow: 0 0 0 1px rgba(255, 226, 156, 0), 0 0 0 rgba(216, 181, 109, 0); }
+}
