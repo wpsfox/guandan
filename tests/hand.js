@@ -194,5 +194,18 @@ examples.forEach((example, index) => {
   check(/拆掉一对/.test(advice?.reason || ""), "拆对子时应该说明会拆掉一对");
 }
 
+/* 级牌当对子时，智能理牌不能把它藏进三带二里 */
+{
+  const cards = E.demoCards(["S8", "H8", "C8", "SQ", "CQ", "S3", "H4", "C5", "D6", "S7", "H9", "C10", "D11", "SA", "HA", "S2", "H2", "C2", "D2", "SJ", "HJ", "SK", "HK", "CK", "DK", "S9", "H9"]);
+  const sorted = HAND.smartSort(cards, 12);
+  const levelCards = cards.filter((card) => card.rank === 12).map((card) => card.id);
+  const pair = sorted.groups.find((group) => group.type === "pair" && levelCards.every((id) => group.ids.includes(id)));
+  check(!!pair, "级牌 Q 应该单独成对，不能藏进三带二");
+  check(
+    !sorted.groups.some((group) => group.type === "fullhouse" && levelCards.some((id) => group.ids.includes(id))),
+    "级牌对子不应该被三带二吃掉"
+  );
+}
+
 console.log(failed ? `失败 ${failed} 项` : "全部通过");
 process.exit(failed ? 1 : 0);

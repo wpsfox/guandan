@@ -1573,10 +1573,8 @@
     if (panel.hidden) return;
     const game = state.game;
     const grid = $("#counter-grid");
-    const totalEl = $("#counter-total");
     if (!game || !grid) {
       if (grid) grid.innerHTML = "";
-      if (totalEl) totalEl.textContent = "牌局开始后再按 9999";
       return;
     }
     const remaining = new Map();
@@ -1603,13 +1601,9 @@
         if (count === 0) classes.push("is-empty");
         else if (!joker && count >= 4) classes.push("is-bomb");
         const label = joker ? (rank === 17 ? "大王" : "小王") : E.rankLabel(rank);
-        return `<div class="${classes.join(" ")}" data-rank="${rank}" title="${label}：${count} 张还没出现"><b>${label}</b><small>${count} 张</small></div>`;
+        return `<div class="${classes.join(" ")}" data-rank="${rank}" title="${label}：${count} 张还没出现"><b>${label}</b><small>${count}</small></div>`;
       })
       .join("");
-    if (totalEl) {
-      const sum = ranks.reduce((total, rank) => total + remaining.get(rank), 0);
-      totalEl.textContent = `一共 ${sum} 张`;
-    }
   }
 
   function setCounterOpen(open) {

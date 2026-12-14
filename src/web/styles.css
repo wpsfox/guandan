@@ -833,8 +833,8 @@ input, textarea { font: inherit; }
 
 .playing-card .pc-badge {
   position: absolute;
-  right: 6px;
-  top: 6px;
+  left: 6px;
+  bottom: 6px;
   min-width: 18px;
   height: 18px;
   padding: 0 3px;
@@ -3598,8 +3598,8 @@ body.font-large .setting-copy span { font-size: 11px; }
   z-index: 70;
   left: 12px;
   top: 62px;
-  width: min(310px, calc(100vw - 24px));
-  padding: 8px 10px 7px;
+  width: min(286px, calc(100vw - 24px));
+  padding: 7px 9px 6px;
   border-radius: 14px;
   border: 1px solid rgba(216, 181, 109, 0.46);
   background:
@@ -3612,7 +3612,6 @@ body.font-large .setting-copy span { font-size: 11px; }
 .counter-head b { font-family: var(--font-display); color: var(--gold-300); font-size: 12px; letter-spacing: 0.14em; }
 .counter-close { width: 20px; height: 20px; border-radius: 50%; border: 1px solid rgba(216, 181, 109, 0.28); color: var(--muted); font-size: 11px; line-height: 1; }
 .counter-close:hover { color: var(--gold-300); border-color: rgba(216, 181, 109, 0.55); }
-.counter-sub { margin: 1px 0 5px; color: var(--muted); font-size: 8px; line-height: 1.4; letter-spacing: 0.02em; }
 .counter-grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 3px; }
 .counter-cell {
   display: flex;
@@ -3632,7 +3631,6 @@ body.font-large .setting-copy span { font-size: 11px; }
 .counter-cell.is-bomb b { color: #ffc1b8; }
 .counter-cell.is-empty { opacity: 0.38; }
 .counter-cell.is-joker b { font-size: 10px; }
-.counter-total { margin: 4px 0 0; overflow: hidden; color: var(--muted); font-size: 8px; line-height: 1.3; letter-spacing: 0.02em; text-overflow: ellipsis; white-space: nowrap; }
 
 /* =========================================================
    手机横屏
@@ -4120,12 +4118,10 @@ body.is-phone .lobby-fullscreen {
   .card-counter { top: 38px; left: auto; right: 8px; width: min(248px, calc(100vw - 16px)); padding: 8px 9px 7px; border-radius: 11px; }
   .counter-grid { grid-template-columns: repeat(5, 1fr); }
   .counter-head b { font-size: 12px; }
-  .counter-sub { margin: 2px 0 6px; font-size: 8px; }
   .counter-grid { gap: 4px; }
   .counter-cell { padding: 3px 1px 3px; border-radius: 6px; }
   .counter-cell b { font-size: 13px; }
   .counter-cell small { font-size: 7px; }
-  .counter-total { margin-top: 5px; font-size: 8px; }
   .turn-clock { right: -5px; bottom: -5px; font-size: 10px; padding: 0 4px 0 3px; }
   .turn-clock svg { width: 9px; height: 9px; }
 }

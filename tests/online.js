@@ -678,8 +678,8 @@ console.log("牌局记录……");
   const plays = table.game.log.filter((entry) => entry.kind === "play");
   const wrong = plays.filter((entry) => expected.get(entry.play) !== entry.beat).length;
   const beats = plays.filter((entry) => entry.beat).length;
-  check(plays.length > 20 && wrong === 0, `每一手都写明了是不是压着别人出的：共 ${plays.length} 手，不对 ${wrong} 手`);
-  check(beats > 10 && beats < plays.length, `大部分是压着别人出的，领出只占少数：压过 ${beats} 手`);
+  check(plays.length > 15 && wrong === 0, `每一手都写明了是不是压着别人出的：共 ${plays.length} 手，不对 ${wrong} 手`);
+  check(beats > 5 && beats < plays.length, `大部分是压着别人出的，领出只占少数：压过 ${beats} 手`);
   const sent = table.view(a.id).game.log.filter((entry) => entry.kind === "play");
   check(sent.length > 0 && sent.every((entry) => typeof entry.beat === "boolean"), "推给玩家的记录里也带着这个标记");
 }

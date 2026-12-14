@@ -320,8 +320,29 @@
   function smartSort(cards, level) {
     const { groups, hands } = decompose(cards, level);
     const wilds = groups.filter((group) => group.type === "wild");
-    const rest = groups.filter((group) => group.type !== "wild");
+    const baseGroups = groups.filter((group) => group.type !== "wild");
     const wildCards = wilds.flatMap((group) => group.cards);
+
+    // 三带二如果拿级牌当对子，就把它拆成“三张 + 一对级牌”摆在两边：
+    // 级牌比普通牌珍贵，不能让它藏在三带二里面不显眼。
+    const rest = [];
+    for (const group of baseGroups) {
+      if (group.type === "fullhouse") {
+        const counts = new Map();
+        for (const card of group.cards) counts.set(card.rank, (counts.get(card.rank) || 0) + 1);
+        const pairRank = [...counts.entries()].find(([, count]) => count === 2)?.[0];
+        if (pairRank === level) {
+          const pair = group.cards.filter((card) => card.rank === pairRank);
+          const triple = group.cards.filter((card) => card.rank !== pairRank);
+          if (pair.length === 2 && triple.length === 3) {
+            rest.push({ type: "triple", category: CATEGORY.COMBO, cards: triple, key: power(triple[0].rank, level) });
+            rest.push({ type: "pair", category: CATEGORY.PAIR, cards: pair, key: power(pairRank, level) });
+            continue;
+          }
+        }
+      }
+      rest.push(group);
+    }
 
     // 逢人配挨着同点数的级牌摆，摆在最左边：三张级牌 + 逢人配就是炸弹，一眼看得出来
     const target = wildCards.length ? levelGroup(rest, level) : null;
@@ -345,7 +366,7 @@
       flat.push(...group.cards);
       return { ids: group.cards.map((card) => card.id), type: group.type, category: group.category };
     });
-    return { cards: flat, groups: result, hands };
+    return { cards: flat, groups: result, hands: result.length };
   }
 
   /** 同一点的牌叠成一列时，列里的先后：逢人配最先（露在最前面），其余按花色、副数。 */
