@@ -2702,11 +2702,16 @@
     const player = game.players[seat];
     if (!player.hand.length) return;
     if (AI.generateCandidates(player.hand, game.level, lastPlay).length) return;
+    // 别人能不能看出“我确实压不住”：连压牌所需的最少张数都不够，就没有伪装必要。
+    // 比如只剩 2 张，桌上出的是炸弹，连 4 张都凑不齐，直接过。
+    const minCardsToBeat = Math.min(4, lastPlay.cards.length);
+    const obviouslyUnable = lastPlay.type === "jokerbomb" || player.hand.length < minCardsToBeat;
+    const delay = obviouslyUnable ? 220 : 3000 + Math.floor(Math.random() * 350);
     const token = state.autoPassToken;
     state.autoPassTimer = setTimeout(() => {
       if (token !== state.autoPassToken || !canHumanAct()) return;
       passTurn("没有能压过桌面的牌，已自动不出");
-    }, 3000 + Math.floor(Math.random() * 350));
+    }, delay);
   }
 
   function queueRoundResult() {
