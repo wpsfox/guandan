@@ -5947,26 +5947,33 @@
         for (let layer = from; layer <= to && layer < list.length; layer++) ids.add(list[layer]);
       }
       let changed = false;
+      const applied = new Set(drag.applied || []);
+      // 先把手已经拖出范围的牌退回拖拽前的状态
+      for (const id of [...applied]) {
+        if (ids.has(id)) continue;
+        if (drag.mode) {
+          if (state.selected.delete(id)) changed = true;
+        } else if (!state.selected.has(id)) {
+          state.selected.add(id);
+          changed = true;
+        }
+        applied.delete(id);
+      }
+      // 再把当前范围里、这次拖拽还没处理过的牌加选/取消
       for (const id of ids) {
+        if (applied.has(id)) continue;
         if (drag.mode) {
           if (!state.selected.has(id)) {
             state.selected.add(id);
             changed = true;
+            applied.add(id);
           }
-        } else if (state.selected.delete(id)) changed = true;
-      }
-      // 来回拖的时候，已经拖出范围的牌要跟手收回去 / 补回来
-      if (drag.applied) {
-        for (const id of drag.applied) {
-          if (ids.has(id)) continue;
-          if (drag.mode && state.selected.delete(id)) changed = true;
-          else if (!drag.mode && !state.selected.has(id)) {
-            state.selected.add(id);
-            changed = true;
-          }
+        } else if (state.selected.delete(id)) {
+          changed = true;
+          applied.add(id);
         }
       }
-      drag.applied = ids;
+      drag.applied = applied;
       if (!changed) return true;
       state.hintIds.clear();
       const firstIndex = player.hand.findIndex((card) => card.id === drag.startId);
@@ -5991,7 +5998,6 @@
       handDrag = {
         pointerId: event.pointerId,
         mode: !startSelected,
-        startSelected,
         visited: new Set([card.dataset.id]),
         startId: card.dataset.id,
         lastTargetId: card.dataset.id,
@@ -6026,15 +6032,11 @@
         const moved = Math.hypot(event.clientX - handDrag.startX, event.clientY - handDrag.startY);
         if (moved > 8) {
           handDrag.dragStarted = true;
-          handDrag.mode = true;
           handDrag.applied = null;
           state.hintIds.clear();
-          // 起手那张如果原来是选中的（比如刚按过“提示”自动选了几张），
-          // pointerdown 已经把它取消了，这里补回来继续选。之前选中的其他牌一律保留：
-          // 点一张再点另一张时，先点的那张不能自己掉下去。
-          if (handDrag.startSelected) {
-            adjustHandDrag(handDrag.startId, true);
-          }
+          // 起手那张是选中的 → 这次拖拽是“取消这一片”；
+          // 起手那张没选中 → 这次拖拽是“选中这一片”。
+          // 不再强制 mode=true，否则取消炸弹时会把第一张又加回来。
         }
       }
       handDrag.lastX = event.clientX;
