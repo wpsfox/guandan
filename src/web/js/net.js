@@ -15,9 +15,9 @@
   "use strict";
 
   const STORE_KEY = "guandan.online.v1";
-  const HOLD_MS = 8000; // 服务器最多把一问压多久（和服务器里的设置一致）
-  const WATCHDOG_MS = HOLD_MS + 6000; // 这么久还没回音，就当这一问丢了
-  const STATUS_DELAY = 1500; // 断了这么久才告诉界面（一阵波动不算掉线）
+  const HOLD_MS = 6000; // 服务器最多把一问压多久（和服务器里的设置一致）
+  const WATCHDOG_MS = HOLD_MS + 4000; // 服务器最多压 6 秒；再多等 4 秒没回音，就当这一问丢了
+  const STATUS_DELAY = 2500; // 断了这么久才告诉界面（Wi-Fi 抖一下不算掉线）
   const LOG_KEEP = 40; // 记下最近这么多条连接情况，出了问题好查
   const PORTS = [5278, 5279, 5280, 5281, 5282, 5283, 5284, 5285, 5286, 5287]; // 服务器可能用的端口（5278 被占就往后挪）
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));

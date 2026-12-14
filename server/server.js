@@ -18,7 +18,7 @@ const WEB_ROOT = path.join(ROOT, "src", "web");
 const H = require(path.join(ROOT, "src", "web", "js", "host.js"));
 
 const DEFAULT_PORT = 5278;
-const POLL_WAIT = 8000; // 轮询最多压多久（毫秒）。也就是客户端的“心跳”间隔，和 App 里的内置服务器保持一致
+const POLL_WAIT = 6000; // 轮询最多压多久（毫秒）。也就是客户端的“心跳”间隔，和 App 里的内置服务器保持一致
 const MAX_BODY = 32 * 1024;
 const TICK_MS = 250;
 const MIME = {
@@ -216,7 +216,10 @@ function startServer(options = {}) {
   // 可能正好撞上服务器在关这条连接，白白报一次“连接失败”。
   server.keepAliveTimeout = 65000;
   server.headersTimeout = 70000;
-  server.on("connection", (socket) => socket.setKeepAlive(true, 10000)); // 对方悄悄没了（走出 Wi-Fi 范围、没电）时好早点发现
+  server.on("connection", (socket) => {
+    socket.setKeepAlive(true, 5000); // 对方悄悄没了（走出 Wi-Fi 范围、没电）时好早点发现
+    socket.setNoDelay(true); // 出牌请求别被 Nagle 合包拖慢
+  });
 
   server.on("close", () => {
     for (const item of Array.from(pending)) answer(item);

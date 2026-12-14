@@ -136,7 +136,7 @@ final class GDEmbeddedServer {
     // 只通过 App 桥接交给本机页面，不放进房间公开信息或存档。
     let ownerKey = UUID().uuidString
 
-    init(webRoot: URL, pollWait: TimeInterval = 8, saveURL: URL? = nil) {
+    init(webRoot: URL, pollWait: TimeInterval = 6, saveURL: URL? = nil) {
         self.webRoot = webRoot.standardizedFileURL
         self.pollWait = pollWait
         self.saveURL = saveURL

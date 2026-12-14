@@ -315,6 +315,13 @@
     tutorialSolved: {},
     tributeSelection: null,
     tributeFocus: 0,
+    tributeSort: "rank", // 还贡牌怎么排：rank = 按点数从小到大，smart = 智能拆牌
+    tributeOrder: [], // 还贡牌当前从左到右的牌 id，键盘/手柄按这个顺序走
+    tributeRecommend: null, // { card, reason }：最不拆牌、点数最小的还贡建议
+    counterOpen: false, // K999 记牌器
+    cheatBuffer: "", // 连续按下的字母数字，用来认 K888 / K999
+    cheatAt: 0,
+    cheatDeal: null, // K888：下一局单机起手给两个大王
     announcedHand: 0, // 这一局已经播报过的节点：头游、双下
     announcedFirst: false,
     announcedDouble: false,
@@ -1213,6 +1220,40 @@
 
   /* ============================ 开局 ============================ */
 
+  /**
+   * K888：单机开局把两个大王换到自己手里。
+   * 只在发完牌、进入出牌前调用；换牌保持四家各 27 张、整副牌不重复。
+   */
+  function applyOpeningCheat(game) {
+    if (!state.cheatDeal || !game) return false;
+    const seat = (game.options.humanSeats && game.options.humanSeats[0]) ?? 0;
+    const me = game.players[seat];
+    if (!me) return false;
+    const missing = 2 - me.hand.filter((card) => card.rank === 17).length;
+    if (missing > 0) {
+      const donors = [];
+      for (const player of game.players) {
+        if (player.seat === seat) continue;
+        for (const card of player.hand) if (card.rank === 17) donors.push({ player, card });
+      }
+      const giveAway = me.hand
+        .filter((card) => card.rank !== 17)
+        .sort((a, b) => E.rankPower(a.rank, game.level) - E.rankPower(b.rank, game.level) || a.rank - b.rank);
+      for (let index = 0; index < missing && index < donors.length; index++) {
+        const donor = donors[index];
+        const swap = giveAway[index];
+        const from = donor.player.hand.indexOf(donor.card);
+        const to = me.hand.indexOf(swap);
+        if (from < 0 || to < 0) continue;
+        donor.player.hand[from] = swap;
+        me.hand[to] = donor.card;
+      }
+    }
+    for (const player of game.players) player.hand = E.sortHand(player.hand, game.level);
+    state.cheatDeal = null;
+    return true;
+  }
+
   function startGame(beginner) {
     Voice.stop();
     closeAllOverlays();
@@ -1241,6 +1282,7 @@
     state.game.players[0].name = state.settings.onlineName || "你";
     state.announcedHand = 0;
     state.game.startMatch();
+    const cheated = applyOpeningCheat(state.game);
     // 调试与自动化测试入口（不影响正常游玩）
     window.__gd = state.game;
     window.__gdState = state;
@@ -1260,6 +1302,7 @@
     } else {
       scheduleAI();
     }
+    if (cheated) toast("作弊码生效：起手两个大王");
   }
 
   function showScreen(screen) {
@@ -1267,6 +1310,7 @@
       postNative({ type: "table-visible", visible: screen === "game" });
     }
     state.screen = screen;
+    renderCounter();
     $("#screen-home").classList.toggle("is-active", screen === "home");
     $("#screen-game").classList.toggle("is-active", screen === "game");
     $("#screen-lobby")?.classList.toggle("is-active", screen === "lobby");
@@ -1315,6 +1359,8 @@
   const SLOT_IDS = ["#slot-south", "#slot-east", "#slot-north", "#slot-west"];
   const FULL_HAND_SIZE = 27; // 一局开始时每人 27 张，手牌的间距按满手时算
   // 皇冠：桌上有牌 = 这手牌的主人；桌上没牌 = 有出牌权的人
+  const TURN_LIMIT_MS = 30000; // 小闹钟一圈 30 秒；只是提示，到 0 不会替人出牌
+  const turnClock = { key: "", seat: null, endAt: 0 };
   const CROWN_SVG = `<svg viewBox="0 0 48 38" aria-hidden="true">
     <defs><linearGradient id="gd-crown-gold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffeaa9"/><stop offset="1" stop-color="#e2a83a"/></linearGradient></defs>
     <path d="M5 13.5l8.6 6.6L24 6.2l10.4 13.9L43 13.5l-3.4 16.3H8.4z" fill="url(#gd-crown-gold)" stroke="#a86f1c" stroke-width="1.4" stroke-linejoin="round"/>
@@ -1528,7 +1574,62 @@
     syncOwnHand();
     syncActions();
     renderPeekHands();
+    renderCounter();
     requestAnimationFrame(layoutHand);
+  }
+
+  /* ---------- 记牌器（K999） ---------- */
+  // 只数“还没出现的牌”：两副牌每个点数 8 张，王各 2 张；去掉自己（和同机真人）手里的、
+  // 以及这一局已经打出去的。别人手里的牌、还贡的暗牌都算“还没出现”，不偷看。
+  function renderCounter() {
+    const panel = $("#card-counter");
+    if (!panel) return;
+    panel.hidden = !state.counterOpen || state.screen !== "game" || !state.game;
+    if (panel.hidden) return;
+    const game = state.game;
+    const grid = $("#counter-grid");
+    const totalEl = $("#counter-total");
+    if (!game || !grid) {
+      if (grid) grid.innerHTML = "";
+      if (totalEl) totalEl.textContent = "牌局开始后再按 K999";
+      return;
+    }
+    const remaining = new Map();
+    for (let rank = 2; rank <= 14; rank++) remaining.set(rank, 8);
+    remaining.set(16, 2);
+    remaining.set(17, 2);
+    const take = (card) => {
+      if (!card || !remaining.has(card.rank)) return;
+      remaining.set(card.rank, Math.max(0, remaining.get(card.rank) - 1));
+    };
+    for (const seat of state.humanSeats) {
+      const player = game.players[seat];
+      if (player) player.hand.forEach(take);
+    }
+    (game.playedCards || []).forEach(take);
+    const ranks = [...Array(13).keys()].map((i) => i + 2).concat([16, 17]);
+    grid.innerHTML = ranks
+      .map((rank) => {
+        const count = remaining.get(rank);
+        const joker = rank >= 16;
+        const classes = ["counter-cell"];
+        if (joker) classes.push("is-joker");
+        if (!joker && rank === game.level) classes.push("is-level");
+        if (count === 0) classes.push("is-empty");
+        else if (!joker && count >= 4) classes.push("is-bomb");
+        const label = joker ? (rank === 17 ? "大王" : "小王") : E.rankLabel(rank);
+        return `<div class="${classes.join(" ")}" data-rank="${rank}" title="${label}：${count} 张还没出现"><b>${label}</b><small>${count} 张</small></div>`;
+      })
+      .join("");
+    if (totalEl) {
+      const sum = ranks.reduce((total, rank) => total + remaining.get(rank), 0);
+      totalEl.textContent = `一共 ${sum} 张还没出现 · 红色 = 可能有炸弹`;
+    }
+  }
+
+  function setCounterOpen(open) {
+    state.counterOpen = !!open;
+    renderCounter();
   }
 
   /** 每一步行动之后调用：只更新有变化的部分。 */
@@ -1549,6 +1650,7 @@
     syncOwnHand();
     if (beforeHand) animateHandShift(beforeHand);
     syncActions();
+    renderCounter();
   }
 
   function renderHeader() {
@@ -1579,7 +1681,10 @@
         <div class="seat-pod">
           <div class="avatar">
             <span class="avatar-face"></span>
-            <span class="turn-crown" hidden>${CROWN_SVG}</span>
+            <span class="turn-clock" hidden>
+              <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.1"/><path d="M8 4.7V8l2.2 1.3"/></svg>
+              <b>30</b>
+            </span>
           </div>
           <div class="seat-info">
             <span class="card-count"><b>0</b><small>张</small></span>
@@ -1639,9 +1744,7 @@
       }
     }
 
-    // 皇冠：桌上有牌，戴在这手牌的主人头上；桌上没牌，戴在有出牌权的人头上
-    const crown = $(".turn-crown", host);
-    if (crown) crown.hidden = !(isLastPlayer || (active && !(trick && trick.lastPlay)));
+    // 轮到谁由头像右下角的小闹钟表示；“桌面这手牌是谁出的”写字在中央牌下面。
     const ribbon = $(".finish-ribbon", host);
     if (ribbon) {
       ribbon.hidden = !finished;
@@ -1652,8 +1755,61 @@
     if (bubble && !state.trickView.sweeps.length) bubble.classList.toggle("is-visible", passed);
   }
 
+  /** 小闹钟：当前该谁出牌，就在谁的头像右下角倒数；到 0 只停在 0，不替人出牌。 */
+  function syncTurnClock() {
+    const game = state.game;
+    const active = !!game && state.screen === "game" && game.phase === "playing" && game.turn != null && !state.paused;
+    const key = active ? `${game.handNumber}:${game.actionSeq}:${game.turn}` : "";
+    if (key !== turnClock.key) {
+      turnClock.key = key;
+      turnClock.seat = active ? game.turn : null;
+      turnClock.endAt = performance.now() + TURN_LIMIT_MS;
+    }
+    const left = active ? Math.max(0, turnClock.endAt - performance.now()) : 0;
+    for (let seat = 0; seat < 4; seat++) {
+      const host = $(`#seat-${SEAT_BUBBLE[seat]}`);
+      if (!host) continue;
+      const on = active && game.turn === seat;
+      host.classList.toggle("is-turn", on);
+      const clock = $(".turn-clock", host);
+      if (!clock) continue;
+      clock.hidden = !on;
+      if (!on) continue;
+      const seconds = Math.ceil(left / 1000);
+      const value = $("b", clock);
+      if (value) value.textContent = String(seconds);
+      clock.classList.toggle("is-urgent", seconds <= 5);
+      const avatar = $(".avatar", host);
+      if (avatar) avatar.style.setProperty("--turn-progress", String(left / TURN_LIMIT_MS));
+      if (clock.dataset.seat !== String(seat) || clock.dataset.seconds !== String(seconds)) {
+        clock.dataset.seat = String(seat);
+        clock.dataset.seconds = String(seconds);
+        clock.title = `轮到 ${displayPlayerName(seat)} 出牌，还剩 ${seconds} 秒（只是提示，不会自动出牌）`;
+      }
+    }
+  }
+
+  /** 中央这手牌的主人：写在牌下面，和“轮到谁”分开。 */
+  function syncTrickOwner() {
+    const game = state.game;
+    const owner = $("#trick-owner");
+    if (!owner) return;
+    const play = game && game.trick ? game.trick.lastPlay : null;
+    const seat = play ? game.trick.lastPlayer : null;
+    if (seat == null) {
+      owner.hidden = true;
+      return;
+    }
+    owner.hidden = false;
+    const crown = $("#trick-owner-crown");
+    if (crown && !crown.firstChild) crown.innerHTML = CROWN_SVG;
+    const name = $("#trick-owner-name");
+    if (name) name.textContent = displayPlayerName(seat);
+  }
+
   function syncSeats() {
     for (let seat = 0; seat < 4; seat++) syncSeat(seat);
+    syncTurnClock();
   }
 
   function renderPeekHands() {
@@ -1780,6 +1936,7 @@
     const host = $("#trick-cards");
     const game = state.game;
     if (!host || !game) return;
+    syncTrickOwner();
     const view = state.trickView;
 
     if (options.full) {
@@ -2665,12 +2822,97 @@
   /* ============================ 进贡还贡 ============================ */
 
   function returnCardEligible(card) {
-    if (!state.game) return false;
-    return (
-      !E.isWild(card, state.game.level) &&
-      card.rank < 16 &&
-      E.rankPower(card.rank, state.game.level) <= 10
-    );
+    const game = state.game;
+    if (!game || !game.tribute || !game.tribute.pendingReturn) return false;
+    // 规则引擎在没有 10 以下的牌时会允许从手里还一张；界面跟着同一套规则，
+    // 否则四张牌全灰、确认按钮永远点不了。
+    return game.eligibleReturnCards(game.tribute.pendingReturn.recipient).some((item) => item.id === card.id);
+  }
+
+  function tributeRankOrder(hand) {
+    // 按牌力从小到大：能还的 2、3……10 靠左，级牌和王自然落到右边
+    return E.sortHand(hand, state.game.level, "rank").slice().reverse();
+  }
+
+  function tributeDisplayOrder(hand) {
+    if (state.tributeSort === "smart" && HAND) return HAND.smartSort(hand, state.game.level).cards;
+    return tributeRankOrder(hand);
+  }
+
+  function syncTributeSortButtons() {
+    $$("#tribute-sort button").forEach((button) => {
+      const on = button.dataset.tributeSort === state.tributeSort;
+      button.classList.toggle("is-active", on);
+      button.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+  }
+
+  function tributeHintText() {
+    const game = state.game;
+    if (!game || !game.tribute || !game.tribute.pendingReturn) return "请选择一张 10 以下的牌";
+    const hand = game.players[game.tribute.pendingReturn.recipient].hand;
+    const selected = hand.find((card) => card.id === state.tributeSelection);
+    const recommend = state.tributeRecommend;
+    if (selected) {
+      const base = `将还出 ${E.cardLabel(selected)}`;
+      if (recommend && recommend.card.id === selected.id) return `${base} · 推荐：${recommend.reason}`;
+      if (recommend && recommend.card.id !== selected.id) return `${base} · 推荐还 ${E.cardLabel(recommend.card)}`;
+      return base;
+    }
+    if (recommend) return `建议还 ${E.cardLabel(recommend.card)}：${recommend.reason}`;
+    return "请选择一张 10 以下的牌";
+  }
+
+  function renderTributeHand() {
+    const game = state.game;
+    if (!game || !game.tribute || !game.tribute.pendingReturn) return;
+    const handHost = $("#tribute-hand");
+    if (!handHost) return;
+    const pending = game.tribute.pendingReturn;
+    const hand = game.players[pending.recipient].hand;
+    const ordered = tributeDisplayOrder(hand);
+    state.tributeOrder = ordered.map((card) => card.id);
+    handHost.innerHTML = "";
+    ordered.forEach((card, index) => {
+      const eligible = returnCardEligible(card);
+      const recommended = state.tributeRecommend && state.tributeRecommend.card.id === card.id;
+      const el = createCard(card, {
+        level: game.level,
+        index,
+        interactive: eligible,
+        selected: state.tributeSelection === card.id,
+        dimmed: !eligible,
+        extraClass: [eligible ? "" : "is-ineligible", recommended ? "is-recommended" : ""].filter(Boolean).join(" "),
+      });
+      if (eligible) {
+        el.dataset.tributeId = card.id;
+        el.setAttribute("role", "button");
+      }
+      if (recommended) {
+        const tag = document.createElement("span");
+        tag.className = "pc-recommend";
+        tag.textContent = "荐";
+        el.appendChild(tag);
+      }
+      handHost.appendChild(el);
+    });
+    syncTributeSortButtons();
+    const selectionHint = $("#tribute-selection-hint");
+    if (selectionHint) selectionHint.textContent = tributeHintText();
+    const recommendBtn = $("#tribute-recommend-btn");
+    if (recommendBtn) recommendBtn.hidden = !state.tributeRecommend;
+  }
+
+  function setTributeSort(mode) {
+    if (mode !== "rank" && mode !== "smart") return;
+    if (state.tributeSort === mode) return;
+    state.tributeSort = mode;
+    renderTributeHand();
+  }
+
+  function selectRecommendedTribute() {
+    if (!state.tributeRecommend) return;
+    selectTributeCard(state.tributeRecommend.card.id);
   }
 
   function showTribute() {
@@ -2693,12 +2935,19 @@
     const title = $("#tribute-title");
     const sub = $("#tribute-sub");
     const logHost = $("#tribute-log");
-    const handHost = $("#tribute-hand");
-    const selectionHint = $("#tribute-selection-hint");
     const confirmBtn = $("#tribute-confirm-btn");
+    const hand = game.players[recipient].hand;
+    const eligible = game.eligibleReturnCards(recipient);
+    const normalRule = eligible.every(
+      (card) => !E.isWild(card, game.level) && card.rank < 16 && E.rankPower(card.rank, game.level) <= 10
+    );
+    state.tributeRecommend = HAND ? HAND.bestReturnCard(hand, game.level, eligible) : null;
+    state.tributeOrder = [];
     if (title) title.textContent = `还贡给 ${displayPlayerName(payer)}`;
     if (sub) {
-      sub.textContent = `${displayPlayerName(payer)} 向你进贡了大牌。按规则，你需要还一张 10 以下的牌；级牌、逢人配和王都不能还。`;
+      sub.textContent = normalRule
+        ? `${displayPlayerName(payer)} 向你进贡了大牌。按规则，你需要还一张 10 以下的牌；级牌、逢人配和王都不能还。`
+        : `${displayPlayerName(payer)} 向你进贡了大牌。你手里没有 10 以下的牌，按规则只能还一张现有的牌。`;
     }
     if (logHost) {
       logHost.innerHTML = (game.tribute.logs || [])
@@ -2709,27 +2958,7 @@
         )
         .join("");
     }
-    if (handHost) {
-      handHost.innerHTML = "";
-      const hand = game.players[recipient].hand;
-      hand.forEach((card, index) => {
-        const eligible = returnCardEligible(card);
-        const el = createCard(card, {
-          level: game.level,
-          index,
-          interactive: eligible,
-          selected: state.tributeSelection === card.id,
-          dimmed: !eligible,
-          extraClass: eligible ? "" : "is-ineligible",
-        });
-        if (eligible) {
-          el.dataset.tributeId = card.id;
-          el.setAttribute("role", "button");
-        }
-        handHost.appendChild(el);
-      });
-    }
-    if (selectionHint) selectionHint.textContent = "请选择一张 10 以下的牌";
+    renderTributeHand();
     if (confirmBtn) confirmBtn.disabled = true;
     applyUiFocus();
   }
@@ -2752,7 +2981,7 @@
     const confirmBtn = $("#tribute-confirm-btn");
     if (confirmBtn) confirmBtn.disabled = false;
     const hint = $("#tribute-selection-hint");
-    if (hint) hint.textContent = `将还出 ${E.cardLabel(card)}`;
+    if (hint) hint.textContent = tributeHintText();
   }
 
   function confirmTribute() {
@@ -3300,6 +3529,8 @@
     state.hintIds.clear();
     closeAllOverlays();
     closeTutorial(true);
+    $("#trick-owner")?.setAttribute("hidden", "");
+    setCounterOpen(false);
   }
 
   /* ============================ 菜单 / 明牌 / 帮助 ============================ */
@@ -5033,21 +5264,21 @@
     if (!game || !game.tribute || !game.tribute.pendingReturn) return;
     const recipient = game.tribute.pendingReturn.recipient;
     const hand = game.players[recipient].hand;
+    const order = (state.tributeOrder.length ? state.tributeOrder : hand.map((card) => card.id))
+      .map((id) => hand.find((card) => card.id === id))
+      .filter(Boolean);
     if (["left", "right", "up", "down"].includes(action)) {
-      const eligibleIndices = hand
+      const eligibleIndices = order
         .map((card, i) => (returnCardEligible(card) ? i : -1))
         .filter((i) => i >= 0);
       if (!eligibleIndices.length) return;
-      let pos = eligibleIndices.findIndex(
-        (i) => hand[i].id === state.tributeSelection
-      );
+      let pos = eligibleIndices.findIndex((i) => order[i].id === state.tributeSelection);
       if (pos < 0) pos = 0;
       else {
         const delta = action === "left" || action === "up" ? -1 : 1;
         pos = (pos + delta + eligibleIndices.length) % eligibleIndices.length;
       }
-      const id = hand[eligibleIndices[pos]].id;
-      selectTributeCard(id);
+      selectTributeCard(order[eligibleIndices[pos]].id);
       return;
     }
     if (action === "confirm") {
@@ -5055,7 +5286,7 @@
         confirmTribute();
         return;
       }
-      const first = hand.find((card) => returnCardEligible(card));
+      const first = order.find((card) => returnCardEligible(card)) || hand.find((card) => returnCardEligible(card));
       if (first) selectTributeCard(first.id);
       return;
     }
@@ -5526,6 +5757,57 @@
     if (key === "c") clearSelection();
   }
 
+  /* ============================ 作弊码 ============================ */
+  // K888：单机开局给自己两个大王；K999：开关记牌器。
+  // 连续输入，不占输入框；在名字框里打字时不会误触发。
+
+  function isTypingTarget(target) {
+    return !!(
+      target &&
+      (target.closest?.("input, textarea, select, [contenteditable='true'], [contenteditable='']") ||
+        target.isContentEditable)
+    );
+  }
+
+  function cheatBigJokers() {
+    if (Online.net) {
+      toast("联机对局的牌由服务器发，K888 只在单机生效", true);
+      return;
+    }
+    state.cheatDeal = "jokers";
+    toast(state.game ? "K888 已记下：下次重新开局起手两个大王" : "K888 已生效：下一局起手两个大王");
+  }
+
+  function cheatCounter() {
+    if (!state.game) {
+      toast("先开一局，再按 K999 打开记牌器", true);
+      return;
+    }
+    setCounterOpen(!state.counterOpen);
+    toast(state.counterOpen ? "记牌器已打开（再按 K999 关闭）" : "记牌器已关闭");
+  }
+
+  function onCheatKey(event) {
+    if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.repeat) return;
+    if (isTypingTarget(event.target)) return;
+    const key = event.key;
+    if (!key || key.length !== 1 || !/[a-zA-Z0-9]/.test(key)) {
+      state.cheatBuffer = "";
+      return;
+    }
+    const now = Date.now();
+    if (now - state.cheatAt > 2000) state.cheatBuffer = "";
+    state.cheatAt = now;
+    state.cheatBuffer = (state.cheatBuffer + key.toUpperCase()).slice(-8);
+    if (state.cheatBuffer.endsWith("K888")) {
+      state.cheatBuffer = "";
+      cheatBigJokers();
+    } else if (state.cheatBuffer.endsWith("K999")) {
+      state.cheatBuffer = "";
+      cheatCounter();
+    }
+  }
+
   /* ============================ 初始化 ============================ */
 
   function bindEvents() {
@@ -5767,6 +6049,16 @@
     $("#pass-btn")?.addEventListener("click", passTurn);
     $("#play-btn")?.addEventListener("click", playSelected);
 
+    $("#tribute-sort")?.addEventListener("click", (event) => {
+      const button = event.target.closest("button[data-tribute-sort]");
+      if (!button) return;
+      Sound.select();
+      setTributeSort(button.dataset.tributeSort);
+    });
+    $("#tribute-recommend-btn")?.addEventListener("click", () => {
+      Sound.select();
+      selectRecommendedTribute();
+    });
     $("#tribute-hand")?.addEventListener("click", (event) => {
       const card = event.target.closest(".playing-card");
       if (!card || !card.dataset.tributeId) return;
@@ -5890,6 +6182,10 @@
     $("#settings-overlay")?.addEventListener("click", (event) => {
       if (event.target === $("#settings-overlay")) closeSettings();
     });
+    $("#counter-close")?.addEventListener("click", () => {
+      setCounterOpen(false);
+      toast("记牌器已关闭");
+    });
     $("#history-close-btn")?.addEventListener("click", closeHistory);
     $("#history-got-it")?.addEventListener("click", closeHistory);
     $("#history-overlay")?.addEventListener("click", (event) => {
@@ -5951,6 +6247,7 @@
     });
 
     document.addEventListener("keydown", onKeyDown);
+    document.addEventListener("keydown", onCheatKey);
     window.addEventListener("resize", () => {
       layoutHand();
       relayoutTrick();
@@ -6802,6 +7099,8 @@
       Online.readyAt = Date.now() + view.room.ready.secondsLeft * 1000;
     }
     if (previous && !view.room.paused && game.phase === "playing") scheduleAutoPass();
+    renderCounter();
+    syncTurnClock();
     syncReadyButtons();
   }
 
@@ -7103,6 +7402,8 @@
     refreshResumeCard();
     state.uiFocus = $("#start-known-btn");
     requestAnimationFrame(pollGamepads);
+    // 小闹钟每 250 毫秒走一格；不轮到自己、暂停、结算时自动收起来
+    setInterval(syncTurnClock, 250);
     const persistGame = () => {
       if (state.game && state.screen === "game") saveGame();
     };

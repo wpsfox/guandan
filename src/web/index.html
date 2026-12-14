@@ -248,7 +248,7 @@
           <div class="felt-corner fc-br"></div>
         </div>
 
-        <!-- 四个座位：只放头像和剩余张数；头像顶上的图标表示轮到谁 / 桌上这手是谁出的 -->
+        <!-- 四个座位：头像右下角的小闹钟表示轮到谁；桌面这手是谁出的写在中央牌下面 -->
         <div class="seat seat-north" id="seat-north" data-seat="2"></div>
         <div class="seat seat-west" id="seat-west" data-seat="3"></div>
         <div class="seat seat-east" id="seat-east" data-seat="1"></div>
@@ -268,6 +268,10 @@
         <!-- 中央：当前这一手 -->
         <div class="trick-zone" id="trick-zone" aria-live="polite">
           <div class="trick-cards" id="trick-cards"></div>
+          <div class="trick-owner" id="trick-owner" hidden>
+            <span class="trick-owner-crown" id="trick-owner-crown" aria-hidden="true"></span>
+            <b id="trick-owner-name"></b><span>出的</span>
+          </div>
         </div>
 
         <!-- 操作按钮 + 主手牌 -->
@@ -288,6 +292,17 @@
       </main>
     </section>
   </div>
+
+  <!-- 记牌器：作弊码 K999 打开；只看公开信息和自己的手牌，不偷看别人的牌 -->
+  <aside class="card-counter" id="card-counter" hidden aria-label="记牌器">
+    <header class="counter-head">
+      <b>记牌器</b>
+      <button class="counter-close" id="counter-close" type="button" aria-label="关闭记牌器">✕</button>
+    </header>
+    <p class="counter-sub">还没出现的牌（已去掉你手里的牌）</p>
+    <div class="counter-grid" id="counter-grid"></div>
+    <p class="counter-total" id="counter-total"></p>
+  </aside>
 
   <div class="net-banner room-pause-banner" id="room-pause-banner" role="status" hidden>
     <span>牌局已暂停</span>
@@ -362,6 +377,13 @@
         <h2 id="tribute-title">还贡</h2>
         <p class="modal-sub" id="tribute-sub"></p>
         <div class="tribute-log" id="tribute-log"></div>
+        <div class="tribute-tools">
+          <div class="segmented" id="tribute-sort" role="group" aria-label="还贡牌排列">
+            <button data-tribute-sort="rank" type="button">按点数</button>
+            <button data-tribute-sort="smart" type="button">智能排列</button>
+          </div>
+          <button class="link-btn" id="tribute-recommend-btn" type="button">选推荐这张</button>
+        </div>
         <div class="tribute-hand" id="tribute-hand"></div>
         <div class="tribute-actions">
           <span id="tribute-selection-hint">请选择一张 10 以下的牌</span>

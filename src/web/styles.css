@@ -1308,27 +1308,56 @@ input, textarea { font: inherit; }
 .avatar.is-clickable { cursor: pointer; }
 .avatar.is-clickable:hover { filter: brightness(1.1); }
 
-/* 皇冠：桌上有牌 = 这手牌的主人；桌上没牌 = 有出牌权的人 */
-.turn-crown {
+/* 现在轮到谁：头像右下角一个小闹钟，头像外圈再亮一圈。
+   和“桌面这手牌是谁出的”分开：那个不再戴在头上，而是写在中央牌下面。 */
+.turn-clock {
   position: absolute;
-  z-index: 4;
-  left: 50%;
-  top: var(--crown-top);
-  width: var(--crown-w);
-  height: var(--crown-h);
-  margin-left: calc(var(--crown-w) / -2);
+  z-index: 6;
+  right: -7px;
+  bottom: -7px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 5px 1px 4px;
+  border-radius: 999px;
+  border: 1px solid rgba(232, 205, 142, 0.62);
+  background: rgba(3, 25, 18, 0.94);
+  color: var(--gold-300);
+  font-family: var(--font-card);
+  font-size: 11px;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.4), 0 0 12px rgba(216, 181, 109, 0.14);
   pointer-events: none;
-  filter: drop-shadow(0 3px 5px rgba(0, 0, 0, 0.45)) drop-shadow(0 0 9px rgba(255, 216, 130, 0.6));
-  animation: crownBob 1.4s ease-in-out infinite;
+}
+.turn-clock[hidden] { display: none; }
+.turn-clock svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1.5; }
+.turn-clock b { font-weight: 700; }
+.turn-clock.is-urgent { color: #ffc1b8; border-color: rgba(224, 141, 141, 0.82); }
+
+.seat.is-turn .avatar {
+  box-shadow:
+    inset 0 0 0 3px rgba(3, 25, 18, 0.55),
+    0 0 0 2px rgba(232, 205, 142, 0.45),
+    0 0 24px rgba(216, 181, 109, 0.4);
+}
+.seat.is-turn .seat-pod { border-color: rgba(232, 205, 142, 0.68); }
+
+/* 头像外圈一条随倒计时缩短的金色进度环（支持 mask 的浏览器才画，老浏览器只留发光） */
+@supports ((-webkit-mask: radial-gradient(#000, #000)) or (mask: radial-gradient(#000, #000))) {
+  .seat.is-turn .avatar::after {
+    content: "";
+    position: absolute;
+    z-index: 3;
+    inset: -4px;
+    border-radius: 50%;
+    background: conic-gradient(var(--gold-300) calc(var(--turn-progress, 1) * 360deg), rgba(232, 205, 142, 0.13) 0);
+    -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px));
+    mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px));
+    pointer-events: none;
+  }
 }
 
-.turn-crown[hidden] { display: none; }
-.turn-crown svg { display: block; width: 100%; height: 100%; }
-
-@keyframes crownBob {
-  0%, 100% { transform: translateY(0); }
-  50% { transform: translateY(-3px); }
-}
 
 
 .finish-ribbon {
@@ -1428,9 +1457,35 @@ input, textarea { font: inherit; }
   top: var(--trick-y);
   transform: translateY(-50%);
   display: flex;
+  flex-direction: column;
+  align-items: center;
   justify-content: center;
   pointer-events: none;
 }
+
+/* 中央这手牌是谁出的：和“轮到谁”分开写，避免皇冠一跳到别人头上就让人误会 */
+.trick-owner {
+  position: absolute;
+  top: calc(100% + 5px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px 2px 6px;
+  border-radius: 999px;
+  border: 1px solid rgba(216, 181, 109, 0.22);
+  background: rgba(3, 25, 18, 0.7);
+  color: rgba(240, 231, 208, 0.62);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  box-shadow: 0 6px 14px rgba(0, 0, 0, 0.22);
+}
+.trick-owner[hidden] { display: none; }
+.trick-owner b { color: var(--gold-300); font-weight: 600; }
+.trick-owner-crown { width: 14px; height: 12px; display: inline-flex; }
+.trick-owner-crown svg { display: block; width: 100%; height: 100%; filter: drop-shadow(0 0 4px rgba(255, 216, 130, 0.35)); }
 
 .trick-cards {
   display: flex;
@@ -1879,7 +1934,30 @@ input, textarea { font: inherit; }
 .tribute-log-line { display: flex; align-items: center; gap: 9px; color: var(--muted); font-size: 11px; line-height: 1.6; }
 .tribute-log-line .tribute-mark { color: var(--gold-400); font-size: 8px; }
 .tribute-log-line b { color: var(--ivory); font-weight: 600; }
+.tribute-tools { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin: 14px 0 8px; }
+.tribute-tools .segmented button { height: 30px; padding: 0 12px; font-size: 11px; }
+.tribute-tools .link-btn { font-size: 11px; }
 .tribute-hand { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 4px; min-height: 118px; padding: 12px 8px 14px; border-radius: 12px; background: rgba(0, 0, 0, 0.1); }
+.tribute-hand .playing-card.is-recommended {
+  box-shadow: 0 14px 28px rgba(0, 0, 0, 0.3), 0 0 0 2px rgba(255, 226, 156, 0.95), 0 0 22px rgba(216, 181, 109, 0.42);
+}
+.tribute-hand .pc-recommend {
+  position: absolute;
+  z-index: 6;
+  top: -9px;
+  right: -5px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  border: 1px solid rgba(33, 49, 39, 0.55);
+  background: linear-gradient(180deg, #ffe6a3, #d8b56d);
+  color: #263a2d;
+  font-family: var(--font-ui);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+}
 .tribute-hand .playing-card { width: 64px; height: 93px; margin-left: -9px; --card-w: 64px; --card-h: 93px; }
 .tribute-hand .playing-card:first-child { margin-left: 0; }
 .tribute-hand .playing-card .pc-corner b { font-size: 21px; }
@@ -3520,6 +3598,47 @@ body.font-large .setting-copy span { font-size: 11px; }
 .menu-row[hidden], .table-btn[hidden], .mini-gold-btn[hidden], .segmented[hidden], .link-btn[hidden], .lobby-hint[hidden] { display: none; }
 .lobby-heading small.is-error { color: #ffb9b0; }
 
+.card-counter {
+  position: fixed;
+  z-index: 70;
+  right: 12px;
+  bottom: 12px;
+  width: min(190px, calc(100vw - 24px));
+  padding: 10px 12px 8px;
+  border-radius: 14px;
+  border: 1px solid rgba(216, 181, 109, 0.46);
+  background:
+    linear-gradient(160deg, rgba(12, 61, 46, 0.97), rgba(3, 25, 18, 0.97));
+  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.48), 0 0 0 1px rgba(3, 25, 18, 0.45) inset;
+  color: var(--ivory);
+}
+.card-counter[hidden] { display: none; }
+.counter-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.counter-head b { font-family: var(--font-display); color: var(--gold-300); font-size: 14px; letter-spacing: 0.14em; }
+.counter-close { width: 22px; height: 22px; border-radius: 50%; border: 1px solid rgba(216, 181, 109, 0.28); color: var(--muted); font-size: 11px; line-height: 1; }
+.counter-close:hover { color: var(--gold-300); border-color: rgba(216, 181, 109, 0.55); }
+.counter-sub { margin: 3px 0 7px; color: var(--muted); font-size: 8px; line-height: 1.4; letter-spacing: 0.02em; }
+.counter-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+.counter-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 4px 1px 3px;
+  border-radius: 8px;
+  border: 1px solid rgba(216, 181, 109, 0.12);
+  background: rgba(3, 25, 18, 0.42);
+}
+.counter-cell b { font-family: var(--font-card); font-size: 14px; line-height: 1; color: var(--ivory); font-variant-numeric: tabular-nums; }
+.counter-cell small { font-size: 8px; color: var(--muted); letter-spacing: 0.02em; }
+.counter-cell.is-level { border-color: rgba(216, 181, 109, 0.5); background: rgba(216, 181, 109, 0.1); }
+.counter-cell.is-level b { color: var(--gold-300); }
+.counter-cell.is-bomb { border-color: rgba(224, 141, 141, 0.5); background: rgba(224, 141, 141, 0.09); }
+.counter-cell.is-bomb b { color: #ffc1b8; }
+.counter-cell.is-empty { opacity: 0.38; }
+.counter-cell.is-joker b { font-size: 12px; }
+.counter-total { margin: 8px 0 0; text-align: right; color: var(--muted); font-size: 9px; letter-spacing: 0.04em; }
+
 /* =========================================================
    手机横屏
    窗口又矮又宽（手机横过来）时用这一套：顶栏收成一条；三个对手沿屏幕
@@ -3999,4 +4118,21 @@ body.is-phone .lobby-fullscreen {
 @media (min-width: 1000px) and (min-height: 620px) {
   body.font-large .game-screen { padding: 16px 24px; }
   body.font-large .own-area { padding-bottom: 18px; }
+}
+
+/* 手机横屏：记牌器、牌主标签、小闹钟都收小，别挡牌桌 */
+@media (max-height: 520px) and (max-width: 1000px) {
+  .card-counter { top: 38px; right: 8px; bottom: auto; width: min(248px, calc(100vw - 16px)); padding: 8px 9px 7px; border-radius: 11px; }
+  .counter-grid { grid-template-columns: repeat(5, 1fr); }
+  .counter-head b { font-size: 12px; }
+  .counter-sub { margin: 2px 0 6px; font-size: 8px; }
+  .counter-grid { gap: 4px; }
+  .counter-cell { padding: 3px 1px 3px; border-radius: 6px; }
+  .counter-cell b { font-size: 13px; }
+  .counter-cell small { font-size: 7px; }
+  .counter-total { margin-top: 5px; font-size: 8px; }
+  .trick-owner { top: calc(100% + 3px); padding: 1px 7px 1px 5px; font-size: 9px; gap: 3px; }
+  .trick-owner-crown { width: 11px; height: 10px; }
+  .turn-clock { right: -5px; bottom: -5px; font-size: 10px; padding: 0 4px 0 3px; }
+  .turn-clock svg { width: 9px; height: 9px; }
 }

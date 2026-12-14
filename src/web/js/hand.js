@@ -129,7 +129,14 @@
         if (low === 2 && have(2, 3) && have(14, 3)) {
           consider({ type: "steel", ranks: [14, 2], lowA: true }, [[2, 3], [14, 3]]);
         }
-        // 三带二：对子只会比三张大，因为更小的点数已经用完
+        // 三带二：对子不一定要比三张大。先把手里最小的对子留住，
+        // 去配一个更大的三张（888 带 22，而不是 888 带 99、把 22 剩下来）。
+        if (have(low, 2)) {
+          for (let r = low + 1; r <= 14; r++) {
+            if (have(r, 3)) consider({ type: "fullhouse", ranks: [r], pairRank: low }, [[low, 2], [r, 3]]);
+          }
+        }
+        // 三带二：三张是当前最小的点数时，对子从更大的点数里挑
         if (have(low, 3)) {
           for (let r = low + 1; r <= 14; r++) {
             if (have(r, 2)) consider({ type: "fullhouse", ranks: [low], pairRank: r }, [[low, 3], [r, 2]]);
@@ -395,8 +402,63 @@
     };
   }
 
+  /**
+   * 还贡时推荐还哪一张：优先还单张，尽量不拆对子、三张、顺子和炸弹；
+   * 同样不拆组合时，先还点数小的。eligible 是规则允许还的牌。
+   * 返回 { card, reason, groupType } 或 null。
+   */
+  function bestReturnCard(hand, level, eligible) {
+    const allowed = new Set((eligible || []).map((card) => card.id));
+    if (!allowed.size) return null;
+    const { groups } = decompose(hand, level);
+    const groupOf = new Map();
+    for (const group of groups) {
+      for (const card of group.cards) groupOf.set(card.id, group);
+    }
+    const breakCost = {
+      single: 0,
+      pair: 12,
+      triple: 24,
+      fullhouse: 32,
+      straight: 28,
+      pairseq: 28,
+      steel: 28,
+      bomb: 160,
+      straightflush: 180,
+      jokerbomb: 200,
+      wild: 500,
+    };
+    const reasonText = {
+      single: "单张，不拆对子和组合",
+      pair: "会拆掉一对",
+      triple: "会拆掉三张",
+      fullhouse: "会拆掉三带二",
+      straight: "会拆掉顺子",
+      pairseq: "会拆掉连对",
+      steel: "会拆掉钢板",
+      bomb: "会拆掉炸弹",
+      straightflush: "会拆掉同花顺",
+      jokerbomb: "会拆掉天王炸",
+      wild: "会拆掉逢人配",
+    };
+    let best = null;
+    for (const card of hand) {
+      if (!allowed.has(card.id)) continue;
+      const group = groupOf.get(card.id) || { type: "single", cards: [card] };
+      const cost = (breakCost[group.type] ?? 20) + power(card.rank, level) * 0.6 +
+        (SUIT_ORDER[card.suit] ?? 9) * 0.01 + card.deck * 0.001;
+      if (!best || cost < best.cost) {
+        const reason = reasonText[group.type] || "会拆掉一组牌";
+        const suffix = group.type === "pair" || group.type === "triple" ? `（${E.rankLabel(card.rank)}）` : "";
+        best = { card, cost, groupType: group.type, reason: reason + suffix };
+      }
+    }
+    return best ? { card: best.card, reason: best.reason, groupType: best.groupType } : null;
+  }
+
   return {
     CATEGORY,
+    bestReturnCard,
     decompose,
     smartSort,
     solveCounts,

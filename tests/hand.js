@@ -106,6 +106,12 @@ function bruteForceMinGroups(counts) {
     }
     if (low <= 13 && have(low, 3) && have(low + 1, 3)) tryTake([[low, 3], [low + 1, 3]]);
     if (low === 2 && have(2, 3) && have(14, 3)) tryTake([[2, 3], [14, 3]]);
+    if (have(low, 2)) {
+      // 对子也可以比三张小：小对子配更大的三张
+      for (let r = low + 1; r <= 14; r++) {
+        if (have(r, 3)) tryTake([[low, 2], [r, 3]]);
+      }
+    }
     if (have(low, 3)) {
       for (let r = low + 1; r <= 14; r++) {
         if (have(r, 2)) tryTake([[low, 3], [r, 2]]);
@@ -155,6 +161,8 @@ const examples = [
   { level: 5, specs: ["S3", "S4", "S5", "S6", "S7", "H9", "C9", "D9", "S9", "H8", "D8", "HK", "CK", "HA"] },
   { level: 2, specs: ["BJ", "BJ", "SJ", "SJ", "C3", "D3", "C4", "D4", "C5", "D5", "H10", "C11", "S12", "D13", "C2"] },
   { level: 7, specs: ["H7", "S7", "C7", "D7", "C8", "D8", "H9", "S9", "D2", "C14"] },
+  // 三张 8 应该带最小的对子 2，而不是带 9、把 2 剩下来（对子不必比三张大）
+  { level: 3, specs: ["S8", "H8", "C8", "S2", "H2", "S9", "H9", "S4", "H7", "C11", "D12", "S13", "H14"] },
 ];
 // 炸弹在最左，然后是连牌等组合、对子，单张在最右；同一类里大的在前
 const expected = [
@@ -162,12 +170,29 @@ const expected = [
   "jokerbomb[大王 大王 小王 小王]  pairseq[5♣ 5♦ 4♣ 4♦ 3♣ 3♦]  single[2♣]  single[K♦]  single[Q♠]  single[J♣]  single[10♥]",
   // 级牌 7：♥7 是逢人配。三张 7 拆进“778899 的三连对”，逢人配和剩下那张 7 并成一对
   "pairseq[9♠ 9♥ 8♣ 8♦ 7♠ 7♣]  pair[7♥ 7♦]  single[A♣]  single[2♦]",
+  "fullhouse[8♠ 8♥ 8♣ 2♠ 2♥]  pair[9♠ 9♥]  single[A♥]  single[K♠]  single[Q♦]  single[J♣]  single[7♥]  single[4♠]",
 ];
 examples.forEach((example, index) => {
   const line = show(example.specs, example.level);
   console.log(`  级牌 ${example.level}：${line}`);
   check(line === expected[index], `固定例子 ${index + 1} 的拆法不对`);
 });
+
+/* ---------- 4. 还贡推荐 ---------- */
+{
+  const hand = E.demoCards(["S8", "H8", "C8", "S2", "H2", "S9", "H9", "S4", "H7", "C11", "D12", "S13", "H14"]);
+  const eligible = hand.filter((card) => !E.isWild(card, 3) && card.rank < 16 && E.rankPower(card.rank, 3) <= 10);
+  const advice = HAND.bestReturnCard(hand, 3, eligible);
+  check(advice?.card?.id === "S4_demo0", `有单张时应该先还单张 4♠，实际 ${advice?.card ? label(advice.card) : "无"}`);
+  check(advice?.groupType === "single", "还贡推荐应该说明是单张");
+}
+{
+  const hand = E.demoCards(["S3", "H3", "S5", "H5", "S7", "H7"]);
+  const eligible = hand.filter((card) => !E.isWild(card, 4) && card.rank < 16 && E.rankPower(card.rank, 4) <= 10);
+  const advice = HAND.bestReturnCard(hand, 4, eligible);
+  check(advice?.card?.rank === 3 && advice?.groupType === "pair", "只能拆对子时，应该还最小的对子");
+  check(/拆掉一对/.test(advice?.reason || ""), "拆对子时应该说明会拆掉一对");
+}
 
 console.log(failed ? `失败 ${failed} 项` : "全部通过");
 process.exit(failed ? 1 : 0);
