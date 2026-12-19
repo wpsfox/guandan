@@ -3489,7 +3489,7 @@
       ["H", "提示", "高亮推荐牌型，并给出建议"],
       ["C", "清空", "清空当前选中的所有牌"],
       ["S", "切换理牌", "立体 / 智能 / 按点数"],
-      ["F", "同花顺", "找出手里的一组同花顺，整组移到手牌最左边并选中；再按一次换下一组"],
+      ["F", "同花顺", "找出一手牌里的一组同花顺并选中；再按一次换下一组"],
       ["J", "牌局记录", "回看每一手"],
       ["R", "规则", "打开规则说明"],
       ["?", "逢人配", "查看逢人配说明"],
@@ -5222,13 +5222,16 @@
       syncActions();
       return true;
     };
-    /** 把一次拖拽算出的这批牌，按开始那张的状态整体加选/取消。 */
+    /**
+     * 把这次拖拽“管到的牌”改成 ids 这一批：按开始那张原来的状态，整体选中或整体取消。
+     * 上一批里有、这一批里没有的牌，先退回拖拽前的状态；新进来的按方向选中/取消。
+     * 拖之前就已经是目标状态的牌不算在“管到的牌”里，手拖出范围时也不会被动到。
+     */
     const applyDragIds = (drag, ids) => {
       const player = state.game && state.game.players[state.viewSeat];
       if (!player || !ids || !ids.size) return false;
       let changed = false;
       const applied = new Set(drag.applied || []);
-      // 先把手已经拖出范围的牌退回拖拽前的状态
       for (const id of [...applied]) {
         if (ids.has(id)) continue;
         if (drag.mode) {
@@ -5239,7 +5242,6 @@
         }
         applied.delete(id);
       }
-      // 再把当前范围里、这次拖拽还没处理过的牌加选/取消
       for (const id of ids) {
         if (applied.has(id)) continue;
         if (drag.mode) {
@@ -5266,39 +5268,127 @@
     };
 
     /**
-     * 立体理牌：拖选按“一片”算，不按鼠标经过的每一张算。
-     * 拖的是同一个点数（比如 5 张 A）时，无论横拖竖拖，整组一起选/取消，
-     * 不会再只选到其中 3、4 张；不同点数时：
-     * 横着拖：从起手那列到当前列，每列取同一层的一张，正好连成顺子；
-     * 竖着拖：就在起手那一列里，从起手那层到当前层整段，正好是对子、三张、炸弹。
+     * 指针下面是哪张牌：按“看得见的那一条”算。
+     * 手牌是叠着的，每张牌只有左边露出的一小条看得见；指针移到这一条上，就算拖到了这张牌。
+     * 不按“离牌中心最近”算，也不去认被右边那张盖住的中心，更不会因为同点数就一直停在原来那一组上。
+     * 非立体理牌：指针上下略微偏出手牌也不要紧，只看它落在哪张牌的那一条上。
      */
-    const applyStackRange = (drag, targetId) => {
+    const cardAtPointer = (drag, x, y) => {
+      const host = $("#big-hand");
+      if (!host) return null;
+      if (state.settings.sortMode === "stack") {
+        // 立体理牌：一列里的牌上下叠着，下面那张压着上面那张露出的一条。
+        // 按下那一刻每张牌的位置在这次拖拽里固定不动：选中的牌会浮起来、取消后会落回去，
+        // 要是跟着动，边界就会在手指下面来回跳。手指落在哪张当时看得见的那一条上，就算拖到哪张。
+        const pos = state.handStackPos;
+        const rects = drag && drag.pressRects;
+        if (!rects) return null;
+        let best = null;
+        let bestKey = -Infinity;
+        rects.forEach((r, id) => {
+          if (x < r.left || x > r.right || y < r.top || y > r.bottom) return;
+          const at = pos && pos.get(id);
+          // 右边的列压着左边的列，一列里下面那张压着上面那张：列号大、层号小的在最上面
+          const key = at ? at.column * 1000 - at.layer : 0;
+          if (key > bestKey) {
+            bestKey = key;
+            best = id;
+          }
+        });
+        return best ? state.cardEls.get(best) || null : null;
+      }
+      let found = null;
+      for (const el of $$(".playing-card", host)) {
+        const r = el.getBoundingClientRect();
+        // 右边的牌叠在左边上面：命中的牌里最右边那张就是露在外面的
+        if (x >= r.left && x <= r.right && y >= r.top - r.height && y <= r.bottom + r.height / 2) found = el;
+      }
+      return found;
+    };
+
+    /** 从 from 到 to 这一段是不是全是同一个点数。 */
+    const sameRankRun = (hand, from, to) => {
+      const rank = hand[from].rank;
+      for (let index = from + 1; index <= to; index++) {
+        if (hand[index].rank !== rank) return false;
+      }
+      return true;
+    };
+
+    /**
+     * 非立体理牌：从起手那张到当前这张，按手牌顺序取整段，不靠指针一路经过的采样，
+     * 鼠标/手指扫得快也不会漏掉中间的牌。
+     * 起手和当前是同一个点数、中间没有别的牌（在 5555 里从第二张拖到第三张）时，这一组整组都算。
+     */
+    const rangeIds = (drag, targetId) => {
+      const player = state.game && state.game.players[state.viewSeat];
+      if (!player) return null;
+      const hand = player.hand;
+      const startIndex = hand.findIndex((item) => item.id === drag.startId);
+      const targetIndex = hand.findIndex((item) => item.id === targetId);
+      if (startIndex < 0 || targetIndex < 0) return null;
+      let from = Math.min(startIndex, targetIndex);
+      let to = Math.max(startIndex, targetIndex);
+      const rank = hand[startIndex].rank;
+      if (hand[targetIndex].rank === rank && sameRankRun(hand, from, to)) {
+        while (from > 0 && hand[from - 1].rank === rank) from--;
+        while (to < hand.length - 1 && hand[to + 1].rank === rank) to++;
+      }
+      const ids = new Set();
+      for (let index = from; index <= to; index++) ids.add(hand[index].id);
+      return ids;
+    };
+
+    /**
+     * 立体理牌：拖选按“一片”算，不按鼠标经过的每一张算。
+     * 横着拖：从起手那列到当前列，每列取一张，正好连成顺子（每列优先取和起手那张同花色的，方便找同花顺）；
+     * 竖着拖：就在起手那一列里，从起手那层到当前层整段，正好是对子、三张、炸弹；
+     * 同一个点数被均分成两列时，横拖跨过这两列就是想把整组选上。
+     * 往哪个方向拖，一开始动起来就定下来，中途不会再变。
+     */
+    const applyStackRange = (drag) => {
       const pos = state.handStackPos;
       const cols = state.handStackCols;
       const player = state.game && state.game.players[state.viewSeat];
       if (!pos || !cols || !player) return false;
       const start = pos.get(drag.startId);
-      const target = pos.get(targetId || drag.lastTargetId);
+      const target = pos.get(drag.lastTargetId);
       if (!start || !target) return false;
-      const startCard = player.hand.find((card) => card.id === drag.startId);
-      const targetCard = player.hand.find((card) => card.id === (targetId || drag.lastTargetId));
-      // 同一个点数：整组都算拖到的范围（5 张 A 一定 5 张一起动）
-      if (startCard && targetCard && startCard.rank === targetCard.rank) {
-        const ids = new Set(player.hand.filter((card) => card.rank === startCard.rank).map((card) => card.id));
-        return applyDragIds(drag, ids);
-      }
       if (!drag.axis) {
         if (Math.hypot(drag.lastX - drag.startX, drag.lastY - drag.startY) < 8) return false;
         drag.axis = Math.abs(drag.lastX - drag.startX) >= Math.abs(drag.lastY - drag.startY) ? "x" : "y";
       }
+      const byId = new Map(player.hand.map((card) => [card.id, card]));
+      const startCard = byId.get(drag.startId);
+      const targetCard = byId.get(drag.lastTargetId);
       const ids = new Set();
       if (drag.axis === "x") {
         const from = Math.min(start.column, target.column);
         const to = Math.max(start.column, target.column);
+        for (const rank of new Set([startCard?.rank, targetCard?.rank])) {
+          if (rank == null) continue;
+          const columns = [];
+          cols.forEach((list, column) => {
+            const first = list && list.length ? byId.get(list[0]) : null;
+            if (first && first.rank === rank) columns.push(column);
+          });
+          if (columns.length > 1 && columns.every((column) => column >= from && column <= to)) {
+            player.hand.forEach((card) => {
+              if (card.rank === rank) ids.add(card.id);
+            });
+            return applyDragIds(drag, ids);
+          }
+        }
         for (let column = from; column <= to; column++) {
           const list = cols[column];
           if (!list || !list.length) continue;
-          ids.add(list[Math.min(start.layer, list.length - 1)]);
+          const sameSuit =
+            startCard &&
+            list.find((id) => {
+              const card = byId.get(id);
+              return card && card.suit === startCard.suit;
+            });
+          ids.add(list.includes(drag.startId) ? drag.startId : sameSuit || list[Math.min(start.layer, list.length - 1)]);
         }
       } else {
         const list = cols[start.column] || [];
@@ -5307,6 +5397,60 @@
         for (let layer = from; layer <= to && layer < list.length; layer++) ids.add(list[layer]);
       }
       return applyDragIds(drag, ids);
+    };
+
+    /**
+     * 松手时收尾。拖动过程中选中的牌始终跟着指针走，中途不会自己掉下去；
+     * 只在松手这一下做一个很小的补救：这一片不是合法牌型，而去掉起点那一点数、或者终点那一点数以后正好合法，
+     * 就去掉牌少的那一边——拖 5555 时手指多滑进旁边的 J，或者按错起点、从旁边的 J 拖过整个 5555，
+     * 松手都是 5555，不用再一张张点回去。
+     * 去掉以后剩下的正好是同一组同点数牌的一部分（比如从第二张 5 起拖），就把这一整组补齐。
+     */
+    const settleHandDrag = (drag) => {
+      const player = state.game && state.game.players[state.viewSeat];
+      const level = state.game && state.game.level;
+      if (!player || !drag.dragStarted || !drag.applied || !drag.applied.size) return;
+      const byId = new Map(player.hand.map((card) => [card.id, card]));
+      const parse = (ids) =>
+        ids.size ? E.parsePlay([...ids].map((id) => byId.get(id)).filter(Boolean), level) : null;
+      const rankOf = (id) => byId.get(id)?.rank;
+      const startCard = byId.get(drag.startId);
+      const targetCard = byId.get(drag.lastTargetId);
+      if (!startCard || !targetCard || targetCard.rank === startCard.rank) return;
+      if (drag.mode) {
+        // 选中：只看这次新选上的牌
+        const current = drag.applied;
+        if (current.size < 3 || parse(current)) return;
+        const withoutRank = (ids, rank) => new Set([...ids].filter((id) => rankOf(id) !== rank));
+        const candidates = [withoutRank(current, targetCard.rank), withoutRank(current, startCard.rank)]
+          .filter((ids) => ids.size >= 2 && ids.size < current.size && parse(ids))
+          // 两边都能去时留下牌多的那一边（去掉的是手滑多带进去的那几张）；
+          // 一样多时先去终点那一边（松手前多滑出去的）
+          .sort((a, b) => b.size - a.size);
+        if (!candidates.length) return;
+        let kept = candidates[0];
+        const keptCards = [...kept].map((id) => byId.get(id));
+        if (keptCards.every((card) => card.rank === keptCards[0].rank)) {
+          const index = player.hand.indexOf(keptCards[0]);
+          let from = index;
+          let to = index;
+          while (from > 0 && player.hand[from - 1].rank === keptCards[0].rank) from--;
+          while (to < player.hand.length - 1 && player.hand[to + 1].rank === keptCards[0].rank) to++;
+          const full = new Set(player.hand.slice(from, to + 1).map((card) => card.id));
+          if (full.size > kept.size && parse(full)) kept = full;
+        }
+        applyDragIds(drag, kept);
+      } else {
+        // 取消：剩下还选着的牌不合法，而把起点/终点那一点数的牌还回去正好就合法，就把牌少的那一边还回去
+        const rest = state.selected;
+        if (!rest.size || parse(rest)) return;
+        const giveBack = (rank) => new Set([...drag.applied].filter((id) => rankOf(id) === rank));
+        const options = [giveBack(targetCard.rank), giveBack(startCard.rank)]
+          .filter((ids) => ids.size && parse(new Set([...rest, ...ids])))
+          .sort((a, b) => a.size - b.size);
+        if (!options.length) return;
+        applyDragIds(drag, new Set([...drag.applied].filter((id) => !options[0].has(id))));
+      }
     };
 
     $("#big-hand")?.addEventListener("pointerdown", (event) => {
@@ -5319,84 +5463,65 @@
       }
       event.preventDefault();
       const startSelected = state.selected.has(card.dataset.id);
+      // 起手那张原来没选中：这次是“选中这一片”；原来选中了：这次是“取消这一片”
       handDrag = {
         pointerId: event.pointerId,
         mode: !startSelected,
         startId: card.dataset.id,
+        // 立体理牌：按下那一刻每张牌的位置，整次拖拽都按它来判断手指在哪张牌上
+        pressRects:
+          state.settings.sortMode === "stack"
+            ? new Map($$(".playing-card", card.parentElement).map((el) => [el.dataset.id, el.getBoundingClientRect()]))
+            : null,
         lastTargetId: card.dataset.id,
         lastX: event.clientX,
         lastY: event.clientY,
         startX: event.clientX,
         startY: event.clientY,
         axis: null,
-        applied: null,
+        // 起手那张在按下时已经立刻选中/取消了，记进 applied；拖动范围把它排除掉时能退回原样
+        applied: new Set([card.dataset.id]),
         dragStarted: false,
       };
       adjustHandDrag(card.dataset.id, handDrag.mode);
-      try {
-        $("#big-hand").setPointerCapture(event.pointerId);
-      } catch (e) {}
     });
     window.addEventListener("pointermove", (event) => {
       if (!handDrag || event.pointerId !== handDrag.pointerId) return;
-      // 鼠标键其实已经松开、只是没收到抬起事件：别再继续拖着选牌 / 取消选牌
-      if (event.buttons === 0) {
-        handDrag = null;
-        return;
-      }
+      // 不要因为 event.buttons 是 0 就提前结束拖选：
+      // macOS 触控板的轻点拖动、以及 WebKit 某些手势合成的 pointermove，
+      // buttons 会一直是 0；但 pointerdown/pointermove 仍在正常发。
+      // 松开时用 pointerup/mouseup/touchend 收尾（下面有兜底）。
       if (Math.hypot(event.clientX - handDrag.startX, event.clientY - handDrag.startY) > 3) {
         event.preventDefault();
       }
-      // 一旦真的拖起来了，就当成“选这一片”，而不是“取消选中”：
-      // 起手那张如果原来是选中的（比如刚按过“提示”自动选了几张），pointerdown 已经把它取消了，
-      // 这里保留原来的选择、把它补回来继续选，免得出现“想拖选5、6、7、8、9，结果牌全掉下来”。
-      // 起手那张原来没选中时，说明是一次新的拖选：把之前选的别的牌放掉，只留这一片。
+      // 还没拖起来（不到 8 像素）：当成点一下，不改动别的牌，免得手抖一下就带上旁边那张
       if (!handDrag.dragStarted) {
-        const moved = Math.hypot(event.clientX - handDrag.startX, event.clientY - handDrag.startY);
-        if (moved > 8) {
-          handDrag.dragStarted = true;
-          handDrag.applied = null;
-          state.hintIds.clear();
-          // 起手那张是选中的 → 这次拖拽是“取消这一片”；
-          // 起手那张没选中 → 这次拖拽是“选中这一片”。
-          // 不再强制 mode=true，否则取消炸弹时会把第一张又加回来。
-        }
+        if (Math.hypot(event.clientX - handDrag.startX, event.clientY - handDrag.startY) <= 8) return;
+        handDrag.dragStarted = true;
+        state.hintIds.clear();
       }
       handDrag.lastX = event.clientX;
       handDrag.lastY = event.clientY;
-      const target = document.elementFromPoint(event.clientX, event.clientY);
-      const card = target && target.closest("#big-hand .playing-card");
+      // 指针移到手牌外面（比如上下偏出去）时，停在最后拖到的那张上，选中的牌不掉
+      const card = cardAtPointer(handDrag, event.clientX, event.clientY);
       if (card) handDrag.lastTargetId = card.dataset.id;
-      if (state.settings.sortMode === "stack") {
-        applyStackRange(handDrag, handDrag.lastTargetId);
-        return;
-      }
-      if (!card) return;
-      // 非立体理牌：按“起手那张 → 当前这张”在手牌顺序里的整段算，不靠移动经过的采样，
-      // 鼠标/手指扫得快也不会漏掉中间的牌。同一个点数的牌仍然整组算。
-      const player = state.game && state.game.players[state.viewSeat];
-      if (!player) return;
-      const startIndex = player.hand.findIndex((item) => item.id === handDrag.startId);
-      const targetIndex = player.hand.findIndex((item) => item.id === card.dataset.id);
-      if (startIndex < 0 || targetIndex < 0) return;
-      const ids = new Set();
-      const startCard = player.hand[startIndex];
-      const targetCard = player.hand[targetIndex];
-      if (startCard.rank === targetCard.rank) {
-        player.hand.filter((item) => item.rank === startCard.rank).forEach((item) => ids.add(item.id));
-      } else {
-        const from = Math.min(startIndex, targetIndex);
-        const to = Math.max(startIndex, targetIndex);
-        for (let index = from; index <= to; index++) ids.add(player.hand[index].id);
-      }
-      applyDragIds(handDrag, ids);
+      if (state.settings.sortMode === "stack") applyStackRange(handDrag);
+      else if (card) applyDragIds(handDrag, rangeIds(handDrag, card.dataset.id));
     });
-    const endHandDrag = (event) => {
-      if (!handDrag || event.pointerId !== handDrag.pointerId) return;
+    const endHandDrag = (event, settle) => {
+      if (!handDrag || (event.pointerId != null && event.pointerId !== handDrag.pointerId)) return;
+      const drag = handDrag;
       handDrag = null;
+      if (settle && canHumanAct()) settleHandDrag(drag);
     };
-    window.addEventListener("pointerup", endHandDrag);
+    window.addEventListener("pointerup", (event) => endHandDrag(event, true));
     window.addEventListener("pointercancel", endHandDrag);
+    // WKWebView 里 setPointerCapture 有时收不到 pointerup；
+    // 现在已经不用 pointer capture 了，再加 mouseup/touchend/blur 兜底，
+    // 保证松手后不会继续带着拖选状态。
+    window.addEventListener("mouseup", (event) => endHandDrag(event, true));
+    window.addEventListener("touchend", (event) => endHandDrag(event, true), { passive: true });
+    window.addEventListener("blur", () => endHandDrag({}));
     $("#hint-btn")?.addEventListener("click", requestHint);
     $("#clear-btn")?.addEventListener("click", () => clearSelection());
     $("#pass-btn")?.addEventListener("click", passTurn);
