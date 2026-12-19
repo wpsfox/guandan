@@ -223,7 +223,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         }
 
         let configuration = WKWebViewConfiguration()
-        configuration.preferences.setValue(true, forKey: "developerExtrasEnabled")
+        // 网页检查器只在排查问题时打开（启动前设 GUANDAN_DIAGNOSTICS=1），正式使用时不暴露
+        configuration.preferences.setValue(diagnosticsEnabled, forKey: "developerExtrasEnabled")
         configuration.mediaTypesRequiringUserActionForPlayback = []
         configuration.websiteDataStore = .default()
         let contentController = WKUserContentController()

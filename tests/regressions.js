@@ -7,6 +7,18 @@ const HINT = require("../src/web/js/hint.js");
 const { Table } = require("../src/web/js/table.js");
 const { createHost } = require("../src/web/js/host.js");
 
+// 电脑打分里有随机扰动（有意为之，让打法有变化）。这里把随机数固定下来，测试才能原样重跑。
+function mulberry32(a) {
+  return function () {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+Math.random = mulberry32(20261206);
+
 const deck = new Map(E.makeDeck().map((card) => [card.id, card]));
 const cards = (...ids) => ids.map((id) => {
   assert.ok(deck.has(id), id);
@@ -78,7 +90,9 @@ for (const difficulty of ["easy", "standard", "challenge"]) {
 
     const mustBlock = position(own, next, cards("S6_0"));
     mustBlock.players[3].hand = almostOut;
-    assert.equal(AI.chooseTurn(mustBlock, 0, difficulty).play.type, "bomb");
+    const block = AI.chooseTurn(mustBlock, 0, difficulty);
+    // 标准和挑战一定用炸弹抢牌权；休闲难度本来就会偶尔“犯傻”拆炸弹出单张（大约五次里有一次）
+    assert.ok(block.play.bomb || (difficulty === "easy" && block.play.type === "single"), `${difficulty}：${block.play.type}`);
 
     const finishes = position(own.slice(0, 4), next);
     assert.equal(AI.chooseTurn(finishes, 0, difficulty).play.type, "bomb");

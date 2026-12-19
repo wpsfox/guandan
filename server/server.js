@@ -252,6 +252,12 @@ function startServer(options = {}) {
 
 /** 把网页文件发出去。只发 webRoot 里的文件，不让人读到别处。 */
 function serveStatic(pathname, res, webRoot) {
+  // 网址里带控制字符（比如空字节）：不是来要网页的，直接回 404，别让文件系统报错、请求挂着不回话
+  if (/[\u0000-\u001f\u007f]/.test(pathname)) {
+    res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
+    res.end("没有这个文件");
+    return;
+  }
   let file = path.normalize(path.join(webRoot, pathname));
   if (file !== webRoot && !file.startsWith(webRoot + path.sep)) {
     res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
