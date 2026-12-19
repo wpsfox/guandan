@@ -1,0 +1,94 @@
+# 推送 v 开头的 tag（比如 v1.0.0）时，打出三个版本并挂到 GitHub Release 上：
+#   macOS 客户端（原生 Swift 外壳，Apple 芯片 + Intel）
+#   Windows 客户端（Electron 外壳：安装版 + 免安装版）
+#   网页版（浏览器直接打开，或用 Node 开房间）
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  macos:
+    name: macOS 客户端
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: 打包
+        run: zsh scripts/build-app.sh
+      - name: 校验包里的架构和签名
+        run: |
+          lipo -archs "dist/掼蛋.app/Contents/MacOS/Guandan"
+          codesign --verify --deep --strict "dist/掼蛋.app"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: dist/掼蛋-macOS.zip
+          if-no-files-found: error
+
+  windows:
+    name: Windows 客户端
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: 安装依赖
+        run: npm ci
+      - name: 打包（安装版 + 免安装版）
+        run: npx electron-builder --win
+        env:
+          # 中国大陆的网络可以换成镜像；GitHub 的机器上不需要
+          ELECTRON_MIRROR: ${{ vars.ELECTRON_MIRROR }}
+          ELECTRON_BUILDER_BINARIES_MIRROR: ${{ vars.ELECTRON_BUILDER_BINARIES_MIRROR }}
+      - name: 免安装版自检（真实启动一次：开房间、入座、开单机牌局）
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem dist-electron -Filter "*-portable.exe" | Select-Object -First 1
+          if (-not $exe) { throw "没有找到免安装版 exe" }
+          $p = Start-Process -FilePath $exe.FullName -ArgumentList "--selftest" -PassThru -Wait
+          if ($p.ExitCode -ne 0) { throw "自检失败，退出码 $($p.ExitCode)" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist-electron/*.exe
+          if-no-files-found: error
+
+  web:
+    name: 网页版
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: 打包（保持目录结构，内置服务器开箱即用）
+        run: |
+          mkdir -p dist-web
+          zip -r "dist-web/Guandan-${GITHUB_REF_NAME}-web.zip" src/web server README.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web
+          path: dist-web/*.zip
+          if-no-files-found: error
+
+  release:
+    name: 挂到 Release
+    needs: [macos, windows, web]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - name: 列出产物
+        run: ls -la out
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: out/*
+          generate_release_notes: true

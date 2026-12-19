@@ -1,0 +1,67 @@
+# 每次推送 / 合并请求都跑一遍：规则引擎、电脑玩家、联机牌桌与服务器、界面回归、各平台外壳自检。
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: 规则 / 电脑 / 联机 / 界面
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: 安装中文字体（截图用）
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends fonts-noto-cjk && sudo fc-cache -f
+      - name: 规则引擎、拆牌、电脑对局、联机牌桌与服务器
+        run: |
+          set -e
+          node tests/hand.js
+          node tests/stack.js
+          node tests/autoplay.js
+          node tests/regressions.js
+          node tests/online.js
+          node tests/net.js
+          node tests/server.js
+      - name: 出牌提示
+        run: node tests/hint.js
+      - uses: browser-actions/setup-chrome@v1
+        id: chrome
+      - name: 界面：拖拽选牌回归（真实鼠标 / 触摸事件）
+        run: node scripts/ui-drag.mjs all --chrome "${{ steps.chrome.outputs.path }}"
+      - name: 界面：冒烟截图，不能有 JS 报错
+        run: node scripts/ui-shot.mjs --chrome "${{ steps.chrome.outputs.path }}"
+
+  macos-app:
+    name: macOS 客户端
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: App 内置服务器测试
+        run: zsh scripts/test-embedded-server.sh
+      - name: 打包
+        run: zsh scripts/build-app.sh
+
+  windows-app:
+    name: Windows 客户端（Electron）
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: 安装依赖
+        run: npm ci
+      - name: 外壳自检（首页 → 开联机房间 → 入座 → 开单机牌局）
+        run: npm run selftest

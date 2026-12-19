@@ -1,0 +1,22 @@
+{
+  "name": "guandan",
+  "productName": "掼蛋",
+  "version": "1.0.0",
+  "description": "掼蛋：家里局域网联机对打，也可以单机和电脑打。没有广告，不用注册。",
+  "private": true,
+  "license": "UNLICENSED",
+  "main": "desktop/main.js",
+  "scripts": {
+    "start": "electron .",
+    "selftest": "electron . --selftest",
+    "dist:win": "electron-builder --win",
+    "dist:linux": "electron-builder --linux AppImage"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "devDependencies": {
+    "electron": "^45.8.1",
+    "electron-builder": "^26.0.12"
+  }
+}

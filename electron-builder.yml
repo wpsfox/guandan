@@ -1,0 +1,47 @@
+# Windows / Linux 客户端的打包配置（electron-builder）。
+# macOS 客户端是原生 Swift 外壳，用 scripts/build-app.sh 打包，不在这里。
+# 运行：npm run dist:win（或 dist:linux）；GitHub Actions 在打 tag 时自动打（.github/workflows/release.yml）。
+appId: com.aniu.guandan
+productName: 掼蛋
+executableName: Guandan
+copyright: Copyright © 2026 aniu
+directories:
+  output: dist-electron
+  buildResources: desktop/build
+files:
+  - desktop/**
+  - "!desktop/build/**"
+  - src/web/**
+  - server/**
+  - package.json
+  - "!**/node_modules/**"
+# 游戏文件不多，不压成 asar：内置服务器要按普通路径读网页文件
+asar: false
+npmRebuild: false
+nodeGypRebuild: false
+electronLanguages:
+  - zh-CN
+  - en-US
+win:
+  icon: assets/icon-1024.png
+  target:
+    - target: nsis
+      arch: [x64]
+    - target: portable
+      arch: [x64]
+nsis:
+  oneClick: true
+  perMachine: false
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: 掼蛋
+  artifactName: Guandan-Setup-${version}-windows-x64.${ext}
+portable:
+  artifactName: Guandan-${version}-windows-x64-portable.${ext}
+linux:
+  icon: assets/icon-1024.png
+  category: Game
+  target:
+    - target: AppImage
+      arch: [x64]
+  artifactName: Guandan-${version}-linux-x64.${ext}

@@ -605,6 +605,8 @@ async function launchChrome(ctx) {
     "--disable-background-timer-throttling",
     "--disable-backgrounding-occluded-windows",
     "--disable-renderer-backgrounding",
+    // GitHub Actions 这类环境里 Chrome 的沙箱常常起不来（Ubuntu 24.04 不让普通用户用用户命名空间），CI 里关掉沙箱
+    ...(process.env.CI ? ["--no-sandbox", "--disable-setuid-sandbox", "--disable-dev-shm-usage"] : []),
     "--window-size=1280,720",
     "about:blank",
   ].filter(Boolean);

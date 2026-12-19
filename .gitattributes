@@ -1,0 +1,12 @@
+# 文本文件统一用 LF，Windows 上签出时也不转换（脚本和测试都按 LF 写的）
+* text=auto eol=lf
+# 二进制资源
+*.png binary
+*.jpg binary
+*.ico binary
+*.icns binary
+*.mp3 binary
+*.wav binary
+*.zip binary
+*.ttf binary
+*.otf binary
