@@ -3453,7 +3453,6 @@ body.font-large .setting-copy span { font-size: 11px; }
 .lobby-controls[hidden] { display: none; }
 .lobby-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .lobby-leave { align-self: center; }
-/* 大厅里选声音 */
 /* 右边一栏（入座表单 / 开局按钮 / 离开）：电脑上和原来一样是一列 */
 .lobby-side { width: min(420px, 100%); display: flex; flex-direction: column; gap: 12px; }
 .lobby-side > .table-btn { width: 100%; }
