@@ -37,9 +37,9 @@ jobs:
       - uses: browser-actions/setup-chrome@v1
         id: chrome
       - name: 界面：拖拽选牌回归（真实鼠标 / 触摸事件）
-        run: node scripts/ui-drag.mjs all --chrome "${{ steps.chrome.outputs.path }}"
+        run: node scripts/ui-drag.mjs all --chrome "${{ steps.chrome.outputs.chrome-path }}"
       - name: 界面：冒烟截图，不能有 JS 报错
-        run: node scripts/ui-shot.mjs --chrome "${{ steps.chrome.outputs.path }}"
+        run: node scripts/ui-shot.mjs --chrome "${{ steps.chrome.outputs.chrome-path }}"
 
   macos-app:
     name: macOS 客户端
