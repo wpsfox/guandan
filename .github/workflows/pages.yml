@@ -1,0 +1,39 @@
+# 把网页版发布到 GitHub Pages：浏览器直接打开就能单机玩。
+# 页面地址写在 README 里（https://wpsfox.github.io/guandan/）。
+# 联机需要房间服务器，在线版只能单机；要联机请用客户端或下载网页版自己开房间。
+name: Pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "src/web/**"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    name: 发布网页版
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: src/web
+      - name: 发布
+        id: deployment
+        uses: actions/deploy-pages@v4

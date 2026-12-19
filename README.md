@@ -30,6 +30,8 @@
 
 > 网页版、macOS 客户端、Windows 客户端用的是同一套游戏，操作和规则完全一样。
 
+**不想下载**：也可以直接在浏览器里打开[在线版](https://wpsfox.github.io/guandan/)单机玩。在线版不能加入局域网房间（浏览器不允许 `https` 网页访问家里的 `http` 地址），要和家人联机请用客户端，或者用上面的网页版开房间。
+
 ### 首次打开时的系统提示
 
 这个应用没有买苹果和微软的签名证书，系统第一次会提醒一句，确认一次以后就不会再问：
@@ -91,8 +93,8 @@
 游戏本体是纯静态网页（原生 JavaScript，没有框架、没有第三方依赖），Node 服务器也不需要安装任何包。
 
 ```sh
-git clone <仓库地址>
-cd Guandan
+git clone https://github.com/wpsfox/guandan.git
+cd guandan
 node server/server.js            # 开局域网房间：http://127.0.0.1:5278/
 # 或者直接用浏览器打开 src/web/index.html 单机玩
 ```
