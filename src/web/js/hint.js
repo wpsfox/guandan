@@ -264,6 +264,8 @@
   /** 出这手牌要花掉的本钱：拆散的组合、逢人配、炸弹。 */
   function costOf(ev, ctx, mode) {
     let cost = ev.delta * 14 + ev.bombBreak;
+    // 三带二的对子不参与比大小，优先带最小的对子，别把王或大牌当对子垫出去
+    if (ev.play.type === "fullhouse" && ev.play.pairRank) cost += ev.play.pairRank * 2;
     if (ev.wilds) {
       cost += ev.play.bomb
         ? ev.wilds * 4
@@ -433,7 +435,7 @@
   /** 这手牌叫什么。单张、对子、三张带上点数，几个方案才分得清。 */
   function playName(play, level) {
     if (!["single", "pair", "triple"].includes(play.type) || !play.mainRank) return E.typeLabel(play);
-    if (E.isWild(play.cards[0], level)) return play.type === "single" ? "逢人配" : E.typeLabel(play);
+    if (play.cards.some((card) => E.isWild(card, level))) return play.type === "single" ? "逢人配" : E.typeLabel(play);
     const rank = E.rankLabel(play.mainRank);
     return play.type === "single" ? `单张${rank}` : play.type === "pair" ? `一对${rank}` : `三张${rank}`;
   }

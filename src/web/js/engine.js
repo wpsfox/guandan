@@ -217,10 +217,44 @@
     };
   }
 
+  /**
+   * 打出去的牌按实际点数从小到大排整齐。
+   * 逢人配按它在这手牌里当的点数排，而不是按它自己的牌面点数。
+   */
+  function orderPlayCards(type, cards, extra = {}) {
+    const assignments = extra.wildAssignments || {};
+    const rankOf = (card) => {
+      const a = assignments[card.id];
+      return a && typeof a.rank === "number" ? a.rank : card.rank;
+    };
+    let sequenceLow = null;
+    if (type === TYPES.STRAIGHT || type === TYPES.STRAIGHTFLUSH) {
+      const high = extra.sequenceHigh ?? extra.mainRank;
+      if (high != null) sequenceLow = high - 4;
+    } else if (type === TYPES.PAIRSEQ) {
+      const high = extra.sequenceHigh ?? extra.mainRank;
+      if (high != null) sequenceLow = high - 2;
+    } else if (type === TYPES.STEEL) {
+      const high = extra.sequenceHigh ?? extra.mainRank;
+      if (high != null) sequenceLow = high - 1;
+    }
+    const valueOf = (card) => {
+      const rank = rankOf(card);
+      return sequenceLow === 1 && rank === 14 ? 1 : rank;
+    };
+    const ordered = cards.slice();
+    if (sequenceLow != null) {
+      ordered.sort((a, b) => valueOf(a) - valueOf(b));
+    } else {
+      ordered.sort((a, b) => rankOf(a) - rankOf(b));
+    }
+    return ordered;
+  }
+
   function makePlay(type, cards, key, extra = {}) {
     return {
       type,
-      cards: cards.map((c) => ({ ...c })),
+      cards: orderPlayCards(type, cards, extra).map((c) => ({ ...c })),
       key,
       size: cards.length,
       bomb: false,

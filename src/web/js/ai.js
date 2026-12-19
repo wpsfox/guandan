@@ -434,6 +434,8 @@
       }
     }
 
+    // 三带二的对子不影响牌力，优先用小的对子，别把大王/小王当对子垫出去
+    if (play.type === T.FULLHOUSE && play.pairRank) score -= play.pairRank * 0.6;
     score -= wildPenaltyFor(play, candidate.wildsUsed.length);
     score -= breakPenalty(candidate, context.hand, context.level, profile);
     score -= bombCostFor(play, context) * (context.difficulty === "easy" ? 0.7 : 1);

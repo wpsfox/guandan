@@ -103,6 +103,56 @@ for (const difficulty of ["easy", "standard", "challenge"]) {
   assert.equal(HINT.advise(playable, 0).forcedPass, undefined);
 }
 
+// 打出去的牌按牌面大小排整齐：23456 不能显示成 23546。
+{
+  const straight = E.parsePlay(cards("S5_0", "H3_0", "C2_0", "D4_0", "S6_0"), 2);
+  assert.equal(straight.type, "straight");
+  assert.deepEqual(straight.cards.map((card) => card.rank), [2, 3, 4, 5, 6]);
+  // A 当 1 的顺子：A2345
+  const wheel = E.parsePlay(cards("S14_0", "H2_0", "C3_0", "D4_0", "S5_0"), 2);
+  assert.equal(wheel.type, "straight");
+  assert.deepEqual(wheel.cards.map((card) => card.rank), [14, 2, 3, 4, 5]);
+  // 逢人配按它当的点数排
+  const wild = E.parsePlay(cards("S2_0", "H2_0", "C3_0", "S5_0", "D6_0"), 2);
+  assert.equal(wild.type, "straight");
+  assert.deepEqual(
+    wild.cards.map((card) => wild.wildAssignments[card.id]?.rank ?? card.rank),
+    [2, 3, 4, 5, 6]
+  );
+  // 三带二也按点数从小到大排
+  const fullhouse = E.parsePlay(cards("S4_0", "H10_0", "C10_0", "H4_0", "S10_0"), 2);
+  assert.equal(fullhouse.type, "fullhouse");
+  assert.deepEqual(fullhouse.cards.map((card) => card.rank), [4, 4, 10, 10, 10]);
+}
+
+// 三带二优先带最小的对子：手里的最小对子 44 比王对子更该带出去。
+{
+  const hand = cards("S10_0", "H10_0", "C10_0", "S4_0", "H4_0", "SJ_0", "SJ_1", "S13_0");
+  const game = new E.Game({ humanSeats: [0] });
+  game.startMatch();
+  const used = new Set(hand.map((card) => card.id));
+  const rest = E.makeDeck().filter((card) => !used.has(card.id));
+  game.level = 2;
+  game.players[0].hand = hand;
+  for (let seat = 1; seat < 4; seat++) {
+    game.players[seat].hand = rest.slice((seat - 1) * 27, seat * 27);
+  }
+  game.turn = 0;
+  game.phase = "playing";
+  game.trick.lastPlay = null;
+  game.trick.lastPlayer = null;
+  game.trick.passesBy = new Set();
+  game.finishOrder = [];
+
+  const advice = HINT.advise(game, 0, { simulate: false });
+  assert.equal(advice.options[0].action, "play");
+  assert.equal(advice.options[0].play.type, "fullhouse");
+  assert.equal(advice.options[0].play.pairRank, 4);
+  const decision = AI.chooseTurn(game, 0, "standard");
+  assert.equal(decision.play.type, "fullhouse");
+  assert.equal(decision.play.pairRank, 4);
+}
+
 {
   let snapshot;
   const host = createHost({ onSave: (state) => { snapshot = state; } });
