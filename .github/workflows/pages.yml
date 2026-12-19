@@ -25,6 +25,8 @@ jobs:
     name: 发布网页版
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # 免费账号的私有仓库开不了 Pages：仓库公开以后这个任务才会真的跑
+    if: github.event.repository.visibility == 'public'
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
