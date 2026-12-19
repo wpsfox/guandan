@@ -12,7 +12,7 @@
   <link rel="apple-touch-icon" href="assets/icon-180.png" />
   <title>掼蛋 · Guandan</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml" />
-  <link rel="stylesheet" href="styles.css?v=20261214-joker2" />
+  <link rel="stylesheet" href="styles.css?v=20261215-cleanup" />
 </head>
 <body>
   <div id="app">
@@ -119,18 +119,9 @@
             </div>
             <div class="dock-note" id="difficulty-note">会配合、会控牌 · 推荐的牌桌强度</div>
           </div>
-          <div class="dock-sep dock-sep-hide"></div>
-          <div class="dock-block dock-controllers">
-            <div class="dock-label">操作设备</div>
-            <div class="controller-chips" id="home-controller-chips">
-              <div class="controller-chip is-empty">鼠标 / 等待 Joy-Con</div>
-            </div>
-            <button class="mini-btn" id="home-pair-btn" type="button">连接手柄…</button>
-            <div class="dock-note" id="controller-note">第一次用手柄要先配对，点「连接手柄」看步骤</div>
-          </div>
         </div>
         <div class="home-footer-line">
-          <span>离线可玩</span><i></i><span>单只 Joy-Con 也能玩</span><i></i><span>投屏电视更清晰</span>
+          <span>离线可玩</span><i></i><span>手机联机</span><i></i><span>投屏电视更清晰</span>
         </div>
       </footer>
     </section>
@@ -289,15 +280,6 @@
     </section>
   </div>
 
-  <!-- 记牌器：作弊码 9999 打开；只看公开信息和自己的手牌，不偷看别人的牌 -->
-  <aside class="card-counter" id="card-counter" hidden aria-label="记牌器">
-    <header class="counter-head">
-      <b>记牌器</b>
-      <button class="counter-close" id="counter-close" type="button" aria-label="关闭记牌器">✕</button>
-    </header>
-    <div class="counter-grid" id="counter-grid"></div>
-  </aside>
-
   <div class="net-banner room-pause-banner" id="room-pause-banner" role="status" hidden>
     <span>牌局已暂停</span>
     <button class="mini-gold-btn" id="room-resume-btn" type="button" hidden>继续牌局</button>
@@ -426,8 +408,7 @@
           <button class="menu-row" id="menu-history-btn" type="button"><span>牌局记录</span><small>回看每一手</small></button>
           <button class="menu-row" id="menu-settings-btn" type="button"><span>牌桌设置</span><small>速度 · 自动过牌</small></button>
           <button class="menu-row" id="menu-rules-btn" type="button"><span>查看规则</span><small>R</small></button>
-          <button class="menu-row" id="menu-pair-btn" type="button"><span>连接手柄</span><small>Joy-Con / Pro / 蓝牙手柄</small></button>
-          <button class="menu-row" id="menu-help-btn" type="button"><span>操作说明</span><small>键盘 / Joy-Con</small></button>
+          <button class="menu-row" id="menu-help-btn" type="button"><span>操作说明</span><small>键盘快捷键</small></button>
           <button class="menu-row" id="menu-room-pause-btn" type="button" hidden><span>暂停房间</span></button>
           <button class="menu-row" id="menu-auto-btn" type="button" hidden><span>让电脑替我打</span><small id="menu-auto-state">关</small></button>
           <button class="menu-row" id="menu-fullscreen-btn" type="button" hidden><span id="menu-fullscreen-label">全屏</span><small>没有地址栏</small></button>
@@ -460,14 +441,13 @@
       </div>
     </div>
 
-    <!-- 手柄说明 -->
+    <!-- 键盘操作说明 -->
     <div class="overlay help-overlay" id="help-overlay" hidden>
-      <div class="modal help-modal" role="dialog" aria-modal="true" aria-label="手柄操作">
-        <p class="eyebrow small">CONTROLS</p>
-        <h2>键盘 / Joy-Con</h2>
+      <div class="modal help-modal" role="dialog" aria-modal="true" aria-label="键盘操作">
+        <p class="eyebrow small">KEYBOARD</p>
+        <h2>键盘操作</h2>
         <div class="help-grid" id="help-grid"></div>
         <div class="help-actions">
-          <button class="table-btn ghost" id="help-pair-btn" type="button">连接手柄…</button>
           <button class="mini-gold-btn wide" id="help-close-btn" type="button">知道了</button>
         </div>
       </div>
@@ -517,38 +497,6 @@
           <button class="mini-gold-btn" id="history-got-it" type="button">知道了</button>
         </footer>
       </aside>
-    </div>
-
-    <!-- 连接手柄 -->
-    <div class="overlay pair-overlay" id="pair-overlay" hidden>
-      <div class="modal pair-modal" role="dialog" aria-modal="true" aria-label="连接手柄">
-        <button class="close-btn pair-close" id="pair-close-x" type="button" aria-label="关闭">✕</button>
-        <p class="eyebrow small">GAME CONTROLLER</p>
-        <h2>连接手柄</h2>
-        <p class="modal-sub">支持 Joy-Con（单只就够）、Pro 手柄，以及 PS / Xbox 手柄。配对由 macOS 完成，只需要做一次。</p>
-        <ol class="pair-steps">
-          <li>
-            <b>让手柄进入配对状态</b>
-            <span>Joy-Con：按住内侧（装进主机时贴着主机的那一面）的小圆同步键约 3 秒，指示灯来回闪烁。Pro 手柄：按住顶部充电口旁边的同步键。</span>
-          </li>
-          <li>
-            <b>在系统里配对</b>
-            <span>打开「系统设置 → 蓝牙」，在设备列表里找到 Joy-Con (L)、Joy-Con (R) 或 Pro Controller，点「连接」。</span>
-            <button class="table-btn ghost" id="pair-open-bt" type="button">打开系统蓝牙设置</button>
-          </li>
-          <li>
-            <b>回到游戏</b>
-            <span>连上以后，下面的状态会显示手柄名字。以后再玩，按手柄上任意一个键唤醒即可，不用重新配对。</span>
-          </li>
-        </ol>
-        <p class="pair-tip">如果系统询问是否允许「掼蛋」使用游戏控制器，请点「允许」。</p>
-        <div class="pair-status" id="pair-status" role="status"></div>
-        <div class="pair-actions">
-          <button class="link-btn" id="pair-help-btn" type="button">不知道怎么按键？查看操作说明</button>
-          <button class="table-btn ghost" id="pair-rescan-btn" type="button">重新检测</button>
-          <button class="mini-gold-btn" id="pair-close-btn" type="button">知道了</button>
-        </div>
-      </div>
     </div>
 
     <!-- 设置 -->
@@ -606,7 +554,7 @@
             </div>
           </div>
           <div class="setting-row">
-            <div class="setting-copy"><b>显示按键提示</b><span>按钮上显示键盘 / Joy-Con 按键</span></div>
+            <div class="setting-copy"><b>显示按键提示</b><span>按钮上显示键盘按键</span></div>
             <button class="switch" id="setting-inputhints" type="button" role="switch" aria-checked="true" data-setting-toggle="inputHints"><span></span></button>
           </div>
           <div class="setting-row">
@@ -724,11 +672,11 @@
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <div class="deal-flare" id="deal-flare" aria-hidden="true"></div>
 
-  <script src="js/engine.js?v=20261214-joker2"></script>
-  <script src="js/ai.js?v=20261214-joker2"></script>
-  <script src="js/hand.js?v=20261214-joker2"></script>
-  <script src="js/hint.js?v=20261214-joker2"></script>
-  <script src="js/net.js?v=20261214-joker2"></script>
-  <script src="js/ui.js?v=20261214-joker2"></script>
+  <script src="js/engine.js?v=20261215-cleanup"></script>
+  <script src="js/ai.js?v=20261215-cleanup"></script>
+  <script src="js/hand.js?v=20261215-cleanup"></script>
+  <script src="js/hint.js?v=20261215-cleanup"></script>
+  <script src="js/net.js?v=20261215-cleanup"></script>
+  <script src="js/ui.js?v=20261215-cleanup"></script>
 </body>
 </html>

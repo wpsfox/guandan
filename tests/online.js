@@ -494,71 +494,22 @@ sectionDone("散场");
 }
 sectionDone("旧局重新组局");
 
-/* ---------- 8888：联机大厅里也能给指定座位凑好牌 ---------- */
-console.log("7777 / 8888 作弊码……");
+/* ---------- 作弊码和手柄支持已经全部移除 ---------- */
+console.log("作弊码和手柄支持已经移除……");
 {
-  const table = new T.Table({ rng: mulberry32(8888) });
+  check(typeof E.boostOpeningHand === "undefined", "规则引擎不再提供作弊发牌");
+  const table = new T.Table({ rng: mulberry32(20261215) });
+  check(!("cheatSeats" in table), "牌桌不再保存作弊码");
   const a = table.join({ name: "甲" });
-  const ok = table.act(a.id, { type: "cheat", code: "8888" });
-  check(ok.ok === true, "大厅里按 8888 应该被服务器接受");
+  const rejected = table.act(a.id, { type: "cheat", code: "7777" });
+  check(rejected.ok === false, "服务器不再接受作弊码操作");
   const started = table.act(a.id, { type: "start" });
-  check(started.ok === true, "按了 8888 之后还能正常开局");
-  const hand = table.game.players[0].hand;
-  const counts = new Map();
-  for (const card of hand) counts.set(card.rank, (counts.get(card.rank) || 0) + 1);
-  const bombs = [...counts.entries()].filter(([rank, count]) => rank < 16 && count >= 4).length;
-  const jokers = hand.filter((card) => card.rank >= 16).length;
-  const wilds = hand.filter((card) => E.isWild(card, table.game.level)).length;
-  const specials = jokers + wilds;
-  const high = hand.filter((card) => card.rank >= 10).length;
-  const lowSingles = [...counts.entries()]
-    .filter(([rank, count]) => rank < 10 && rank !== table.game.level && count > 0 && count < 4)
-    .reduce((sum, [, count]) => sum + count, 0);
-  check(specials >= 4 && specials <= 5, `8888 应该给 4~5 张王/逢人配，现在 ${specials} 张`);
-  check(bombs >= 3 && bombs <= 6, `8888 应该给 3~6 副炸弹，现在 ${bombs} 副`);
-  check(high >= 10, `8888 应该尽量多给 10 以上的大牌，现在 ${high} 张`);
-  check(lowSingles === 1, `8888 应该留恰好 1 张 10 以下散牌，现在 ${lowSingles} 张`);
-  check(table.game.players.every((player) => player.hand.length === 27), "换牌后四家仍然各 27 张");
-  const ids = table.game.players.flatMap((player) => player.hand.map((card) => card.id));
-  check(new Set(ids).size === ids.length, "换牌后整副牌不能重复");
-  check(table.cheatSeats.size === 0, "开局发完牌后作弊码就用掉了，不会一直生效");
+  check(started.ok === true, "移除作弊码后仍能正常开局");
+  check(!("controllerSlots" in table.game.options), "规则引擎不再保存手柄槽位");
+  check(table.game.players.every((player) => !("controllerSlot" in player)), "玩家不再绑手柄槽位");
+  check(table.game.players.every((player) => player.hand.length === 27), "四家仍然各 27 张");
 }
-{
-  const table = new T.Table({ rng: mulberry32(7777) });
-  const a = table.join({ name: "甲" });
-  table.act(a.id, { type: "cheat", code: "7777" });
-  table.act(a.id, { type: "start" });
-  const hand = table.game.players[0].hand;
-  const counts = new Map();
-  for (const card of hand) counts.set(card.rank, (counts.get(card.rank) || 0) + 1);
-  const bombs = [...counts.entries()].filter(([rank, count]) => rank < 16 && count >= 4).length;
-  const jokers = hand.filter((card) => card.rank >= 16).length;
-  const wilds = hand.filter((card) => E.isWild(card, table.game.level)).length;
-  const specials = jokers + wilds;
-  const lowSingles = [...counts.entries()]
-    .filter(([rank, count]) => rank < 10 && rank !== table.game.level && count > 0 && count < 4)
-    .reduce((sum, [, count]) => sum + count, 0);
-  check(bombs >= 2 && bombs <= 5, `7777 应该给 2~5 副炸弹，现在 ${bombs} 副`);
-  check(specials >= 3 && specials <= 4, `7777 应该给 3~4 张王/逢人配，现在 ${specials} 张`);
-  check(lowSingles >= 1 && lowSingles <= 3, `7777 的 10 以下散牌应该 1~3 张，现在 ${lowSingles} 张`);
-}
-{
-  const table = new T.Table({ rng: mulberry32(8899) });
-  const a = table.join({ name: "甲" });
-  table.act(a.id, { type: "start" });
-  const late = table.act(a.id, { type: "cheat", code: "7777" });
-  check(late.ok === true && late.next === true, "开局后按 7777 会排到下一局，而不是改当前这一局");
-  check(table.cheatSeats.size === 1, "排队只留一局");
-  table.newMatch();
-  check(table.cheatSeats.size === 0, "下一局发完牌后作弊码清空，不会永久生效");
-  const hand = table.game.players[0].hand;
-  const counts = new Map();
-  for (const card of hand) counts.set(card.rank, (counts.get(card.rank) || 0) + 1);
-  const bombs = [...counts.entries()].filter(([rank, count]) => rank < 16 && count >= 4).length;
-  const jokers = hand.filter((card) => card.rank >= 16).length;
-  check(bombs >= 2 && jokers >= 2 && jokers <= 4, "下一局确实吃到了排队的 7777");
-}
-sectionDone("7777 / 8888 作弊码");
+sectionDone("作弊码和手柄支持已经移除");
 
 /* ---------- 6. 掉线判定的余量；暂离；电脑接手前多等几秒 ---------- */
 console.log("掉线的余量、暂离……");

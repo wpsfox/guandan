@@ -1,246 +1,12 @@
 import Cocoa
 import WebKit
-import GameController
-import QuartzCore
 
-private let joyConActionsKey = "joycon"
 private let windowFrameKey = "guandan.window.frame"
 private let windowFullscreenKey = "guandan.window.fullscreen"
-
-final class ControllerHub {
-    struct Snapshot {
-        let index: Int
-        let name: String
-        let short: String
-    }
-
-    private var timer: Timer?
-    private var controllers: [GCController] = []
-    private var slots: [ObjectIdentifier: Int] = [:]
-    private var previousButtons: [ObjectIdentifier: Set<String>] = [:]
-    private var previousDirections: [ObjectIdentifier: Set<String>] = [:]
-    private var repeatAt: [ObjectIdentifier: [String: TimeInterval]] = [:]
-    private var lastLoggedButtons: Set<String> = []
-
-    var onControllersChanged: (([Snapshot]) -> Void)?
-    var onAction: ((Int, String) -> Void)?
-    var onDebug: ((String) -> Void)?
-
-    init() {
-        let center = NotificationCenter.default
-        center.addObserver(
-            self,
-            selector: #selector(controllerConnected(_:)),
-            name: .GCControllerDidConnect,
-            object: nil
-        )
-        center.addObserver(
-            self,
-            selector: #selector(controllerDisconnected(_:)),
-            name: .GCControllerDidDisconnect,
-            object: nil
-        )
-        for controller in GCController.controllers() {
-            attach(controller)
-        }
-        startPolling()
-        broadcast()
-    }
-
-    deinit {
-        timer?.invalidate()
-        NotificationCenter.default.removeObserver(self)
-    }
-
-    @objc private func controllerConnected(_ note: Notification) {
-        guard let controller = note.object as? GCController else { return }
-        attach(controller)
-        broadcast()
-    }
-
-    @objc private func controllerDisconnected(_ note: Notification) {
-        guard let controller = note.object as? GCController else { return }
-        let key = ObjectIdentifier(controller)
-        controllers.removeAll { $0 === controller }
-        slots.removeValue(forKey: key)
-        previousButtons.removeValue(forKey: key)
-        previousDirections.removeValue(forKey: key)
-        repeatAt.removeValue(forKey: key)
-        broadcast()
-    }
-
-    private func attach(_ controller: GCController) {
-        guard !controllers.contains(where: { $0 === controller }) else { return }
-        controllers.append(controller)
-        assignSlot(for: controller)
-        // A 60Hz poll is more forgiving than per-element handlers across
-        // Joy-Con L/R, Pro Controller and third-party gamepads.
-        GCController.startWirelessControllerDiscovery {}
-    }
-
-    private func assignSlot(for controller: GCController) {
-        let key = ObjectIdentifier(controller)
-        if slots[key] != nil { return }
-        var candidate = 0
-        while slots.values.contains(candidate) { candidate += 1 }
-        slots[key] = candidate
-    }
-
-    func currentSnapshots() -> [Snapshot] {
-        controllers
-            .compactMap { controller -> Snapshot? in
-                let key = ObjectIdentifier(controller)
-                guard let slot = slots[key] else { return nil }
-                let name = controller.vendorName ?? controller.productCategory
-                return Snapshot(index: slot, name: name, short: shortName(for: name))
-            }
-            .sorted { $0.index < $1.index }
-    }
-
-    /// 「重新检测」：把系统当前认到的手柄再同步一遍，并让系统再找一次无线手柄。
-    func rescan() {
-        for controller in GCController.controllers() {
-            attach(controller)
-        }
-        GCController.startWirelessControllerDiscovery {}
-        broadcast()
-    }
-
-    private func shortName(for name: String) -> String {
-        let lower = name.lowercased()
-        if lower.contains("joy-con (l)") || lower.contains("joy-con l") { return "Joy-Con L" }
-        if lower.contains("joy-con (r)") || lower.contains("joy-con r") { return "Joy-Con R" }
-        if lower.contains("joy-con") { return "Joy-Con" }
-        if lower.contains("pro controller") { return "Pro 手柄" }
-        if lower.contains("dualsense") { return "DualSense" }
-        if lower.contains("dualshock") { return "DualShock" }
-        if lower.contains("xbox") { return "Xbox 手柄" }
-        return name
-    }
-
-    private func broadcast() {
-        let list = currentSnapshots()
-        DispatchQueue.main.async { [weak self] in
-            self?.onControllersChanged?(list)
-        }
-    }
-
-    private func startPolling() {
-        timer?.invalidate()
-        let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
-            self?.poll()
-        }
-        RunLoop.main.add(timer, forMode: .common)
-        self.timer = timer
-    }
-
-    private func poll() {
-        let now = CACurrentMediaTime()
-        for controller in controllers {
-            let key = ObjectIdentifier(controller)
-            guard let slot = slots[key] else { continue }
-            let profile = controller.physicalInputProfile
-            let model = "\(controller.productCategory) \(controller.vendorName ?? "")".lowercased()
-            let singleJoyCon = model.contains("joy-con") && !model.contains("pair") &&
-                (model.contains("(l)") || model.contains("(r)") || model.contains("joy-con l") || model.contains("joy-con r"))
-            let down = previousButtons[key] ?? []
-            var nextDown = Set<String>()
-
-            for (name, button) in profile.buttons {
-                let pressed = button.isPressed || button.value > 0.55
-                if pressed {
-                    nextDown.insert(name)
-                    if !down.contains(name), let action = action(forButton: name, singleJoyCon: singleJoyCon) {
-                        send(slot: slot, action: action)
-                    }
-                }
-                if pressed, !lastLoggedButtons.contains(name) {
-                    lastLoggedButtons.insert(name)
-                    onDebug?("button: \(name)")
-                }
-            }
-            previousButtons[key] = nextDown
-
-            let directions = previousDirections[key] ?? []
-            var nextDirections = Set<String>()
-            var pads = Array(profile.dpads.values)
-            if let extended = controller.extendedGamepad {
-                pads += [extended.dpad, extended.leftThumbstick, extended.rightThumbstick]
-            }
-            if let micro = controller.microGamepad { pads.append(micro.dpad) }
-            for pad in pads {
-                let x = pad.xAxis.value
-                let y = pad.yAxis.value
-                let threshold: Float = 0.55
-                if pad.up.isPressed || y > threshold { nextDirections.insert("up") }
-                if pad.down.isPressed || y < -threshold { nextDirections.insert("down") }
-                if pad.left.isPressed || x < -threshold { nextDirections.insert("left") }
-                if pad.right.isPressed || x > threshold { nextDirections.insert("right") }
-            }
-            for direction in ["up", "down", "left", "right"] where nextDirections.contains(direction) {
-                let held = directions.contains(direction)
-                let due = repeatAt[key]?[direction] ?? 0
-                if !held || now >= due {
-                    send(slot: slot, action: direction)
-                    repeatAt[key, default: [:]][direction] = now + (held ? 0.13 : 0.36)
-                }
-            }
-            previousDirections[key] = nextDirections
-        }
-    }
-
-    private func send(slot: Int, action: String) {
-        DispatchQueue.main.async { [weak self] in
-            self?.onAction?(slot, action)
-        }
-    }
-
-    private func action(forButton name: String, singleJoyCon: Bool) -> String? {
-        let lower = name.lowercased()
-        if singleJoyCon {
-            if ["sl", "button sl", "left side button"].contains(lower) { return "confirm" }
-            if ["sr", "button sr", "right side button"].contains(lower) { return "play" }
-            switch name {
-            case GCInputLeftShoulder: return "confirm"
-            case GCInputRightShoulder: return "play"
-            case GCInputLeftTrigger, GCInputRightTrigger: return "hint"
-            case GCInputLeftThumbstickButton, GCInputRightThumbstickButton: return "back"
-            default: break
-            }
-        }
-        switch name {
-        case GCInputButtonA:
-            return "confirm"
-        case GCInputButtonB:
-            return "back"
-        case GCInputButtonX:
-            return "play"
-        case GCInputButtonY:
-            return "hint"
-        case GCInputButtonMenu, GCInputButtonOptions, GCInputButtonHome:
-            return "menu"
-        case GCInputButtonShare:
-            return "back"
-        case GCInputLeftShoulder:
-            return "clear"
-        case GCInputRightShoulder:
-            return "flush"
-        case GCInputLeftTrigger, GCInputRightTrigger:
-            return "hint"
-        default:
-            if lower.contains("menu") || lower.contains("start") { return "menu" }
-            if lower.contains("share") || lower.contains("select") { return "back" }
-            return nil
-        }
-    }
-}
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate {
     private var window: NSWindow!
     private var webView: WKWebView!
-    private let hub = ControllerHub()
-    private var pageReady = false
-    private var pendingControllerSync = false
     private var pendingFrameSave: DispatchWorkItem?
     private let defaults = UserDefaults.standard
     private let diagnosticsEnabled = ProcessInfo.processInfo.environment["GUANDAN_DIAGNOSTICS"] == "1"
@@ -254,7 +20,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         buildMenu()
         buildWindow()
         window.makeKeyAndOrderFront(nil)
-        configureHub()
         loadGame()
         NSApp.activate(ignoringOtherApps: true)
 
@@ -529,64 +294,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
             NSApp.terminate(nil)
             return
         }
-        pageReady = false
         webView.loadFileURL(indexURL, allowingReadAccessTo: resourceURL)
     }
 
-    private func configureHub() {
-        hub.onControllersChanged = { [weak self] list in
-            guard let self else { return }
-            let payload: [[String: Any]] = list.map { snapshot in
-                [
-                    "index": snapshot.index,
-                    "name": snapshot.name,
-                    "short": snapshot.short,
-                    "id": "\(snapshot.name)-\(snapshot.index)",
-                ]
-            }
-            self.sendBridge(["type": "controllers", "controllers": payload])
-        }
-        hub.onAction = { [weak self] index, action in
-            self?.sendBridge(["type": "action", "index": index, "action": action])
-        }
-        hub.onDebug = { message in
-            #if DEBUG
-            NSLog("[Guandan] %@", message)
-            #endif
-        }
-    }
-
     private func sendBridge(_ payload: [String: Any]) {
-        guard pageReady else {
-            pendingControllerSync = true
-            return
-        }
         guard
             let data = try? JSONSerialization.data(withJSONObject: payload),
             let json = String(data: data, encoding: .utf8)
         else { return }
-        let script = "window.GDControllerBridge && window.GDControllerBridge.receive(\(json));"
+        let script = "window.GDAppBridge && window.GDAppBridge.receive(\(json));"
         webView.evaluateJavaScript(script, completionHandler: nil)
     }
 
-    private func sendControllersNow() {
-        let list = hub.currentSnapshots()
-        let payload: [[String: Any]] = list.map { snapshot in
-            [
-                "index": snapshot.index,
-                "name": snapshot.name,
-                "short": snapshot.short,
-                "id": "\(snapshot.name)-\(snapshot.index)",
-            ]
-        }
-        sendBridge(["type": "controllers", "controllers": payload])
-    }
-
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        pageReady = true
-        sendControllersNow()
-        pendingControllerSync = false
-
         guard ProcessInfo.processInfo.environment["GUANDAN_DIAGNOSTICS"] == "1" else { return }
         let probe = """
         JSON.stringify({
@@ -803,10 +523,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
                 ProcessInfo.processInfo.endActivity(playingActivity)
                 self.playingActivity = nil
             }
-        } else if type == "rescan" {
-            hub.rescan()
-        } else if type == "open-bluetooth" {
-            openBluetoothSettings()
         } else if type == "server-start" {
             startEmbeddedServer()
         } else if type == "diag-log" {
@@ -872,14 +588,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         ])
     }
 
-    private func openBluetoothSettings() {
-        if let url = URL(string: "x-apple.systempreferences:com.apple.BluetoothSettings"),
-           NSWorkspace.shared.open(url) {
-            return
-        }
-        NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/System Settings.app"))
-    }
-
     @objc private func toggleFullScreen(_ sender: Any?) {
         window.toggleFullScreen(sender)
     }
@@ -892,7 +600,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
     }
 
     @objc private func reloadGame(_ sender: Any?) {
-        pageReady = false
         webView.reload()
     }
 }

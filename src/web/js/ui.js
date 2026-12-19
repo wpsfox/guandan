@@ -293,8 +293,6 @@
     focusIndex: 0,
     viewSeat: 0,
     lastHumanSeat: 0,
-    controllers: [],
-    nativeBridge: false,
     sound: initialSettings.sound,
     settings: initialSettings,
     audioCtx: null,
@@ -307,6 +305,7 @@
     paused: false,
     aiPending: false,
     uiFocus: null,
+    focusActive: false,
     tutorialOpen: false,
     tutorialStep: 0,
     tutorialSelection: new Set(),
@@ -316,11 +315,8 @@
     tributeSelection: null,
     tributeFocus: 0,
     tributeSort: "rank", // 还贡牌怎么排：rank = 按点数从小到大，smart = 智能拆牌
-    tributeOrder: [], // 还贡牌当前从左到右的牌 id，键盘/手柄按这个顺序走
+    tributeOrder: [], // 还贡牌当前从左到右的牌 id，键盘按这个顺序走
     tributeRecommend: null, // { card, reason }：最不拆牌、点数最小的还贡建议
-    counterOpen: false, // 9999 记牌器
-    counterPending: false, // 开局前按了 9999：开局后自动打开
-    cheatDeal: null, // 7777 / 8888：下一局单机起手用哪个作弊码
     announcedHand: 0, // 这一局已经播报过的节点：头游、双下
     announcedFirst: false,
     announcedDouble: false,
@@ -330,7 +326,6 @@
     dealToken: 0,
     dealVoiceUntil: 0,
     lastHandNumber: 0,
-    inputMode: "pointer",
     confirmAction: null,
     resumeInfo: null,
     historyOpenFrom: null,
@@ -403,23 +398,6 @@
     if (diff === 1) return "下家";
     if (diff === 2) return "对家";
     return "上家";
-  }
-
-  function controllerName(index) {
-    const c = state.controllers.find((x) => x.index === index);
-    if (!c) return `Joy-Con ${index + 1}`;
-    return c.short || c.name || `Joy-Con ${index + 1}`;
-  }
-
-  function shortControllerName(id, index) {
-    const text = String(id || "");
-    if (/joy-con\s*\(l\)|joy-con l/i.test(text)) return `Joy-Con L`;
-    if (/joy-con\s*\(r\)|joy-con r/i.test(text)) return `Joy-Con R`;
-    if (/joy-con/i.test(text)) return `Joy-Con ${index + 1}`;
-    if (/pro controller/i.test(text)) return `Pro 手柄 ${index + 1}`;
-    if (/xbox/i.test(id)) return `Xbox 手柄 ${index + 1}`;
-    if (/dualsense|dualshock|playstation/i.test(id)) return `PS 手柄 ${index + 1}`;
-    return `手柄 ${index + 1}`;
   }
 
   function levelText(level) {
@@ -853,7 +831,6 @@
     if (note) note.textContent = "你坐南家 · 北家搭档 · 东家快攻 · 西家控场";
     const diffNote = $("#difficulty-note");
     if (diffNote) diffNote.textContent = DIFFICULTY_NOTES[state.difficulty] || "";
-    renderControllerChips();
     updateSoundButtons();
     syncSettingControls();
     applyFontScale();
@@ -897,60 +874,14 @@
     document.body.classList.toggle("font-large", state.settings.fontScale === "large");
   }
 
-  function inputKeyLabels() {
-    if (state.inputMode === "controller") {
-      const singleJoyCon = state.nativeBridge && state.controllers.length === 1 && /Joy-Con (?:L|R)$/i.test(state.controllers[0].short);
-      return singleJoyCon ? { hint: "ZL/ZR", clear: "按摇杆", pass: "按摇杆", play: "SR" } :
-        { hint: "Y", clear: "L", pass: "B", play: "X" };
-    }
-    return { hint: "H", clear: "C", pass: "P", play: "⏎" };
-  }
-
   function renderInputHints() {
-    const labels = inputKeyLabels();
+    const labels = { hint: "H", clear: "C", pass: "P", play: "⏎" };
     const enabled = state.settings.inputHints;
     for (const key of ["hint", "clear", "pass", "play"]) {
       const el = $(`#${key}-key`);
       if (!el) continue;
       el.textContent = labels[key];
       el.style.display = enabled && labels[key] ? "" : "none";
-    }
-  }
-
-  function setInputMode(mode) {
-    if (!mode || state.inputMode === mode) return;
-    state.inputMode = mode;
-    document.body.dataset.inputMode = mode;
-    renderInputHints();
-  }
-
-  function renderControllerChips() {
-    const wrap = $("#home-controller-chips");
-    if (!wrap) return;
-    if (!state.controllers.length) {
-      wrap.innerHTML = `<div class="controller-chip is-empty"><span class="chip-dot"></span>鼠标 / 等待 Joy-Con</div>`;
-    } else {
-      wrap.innerHTML = state.controllers
-        .slice(0, 4)
-        .map(
-          (controller) =>
-            `<div class="controller-chip is-connected" title="${escapeHTML(
-              controller.name || controller.short || "手柄"
-            )}"><span class="chip-dot"></span>${escapeHTML(
-              controller.short || `手柄 ${controller.index + 1}`
-            )}</div>`
-        )
-        .join("");
-    }
-    const note = $("#controller-note");
-    if (note) {
-      if (!state.controllers.length) {
-        note.textContent = "可连接 Joy-Con 或其他蓝牙手柄";
-      } else if (state.controllers.length > 1) {
-        note.textContent = `已连接 ${Math.min(4, state.controllers.length)} 只 · 都会控制你`;
-      } else {
-        note.textContent = "已连接 1 只 · 可查看按键说明";
-      }
     }
   }
 
@@ -961,39 +892,6 @@
     if (stateLabel) stateLabel.textContent = state.sound ? "开" : "关";
     const homeBtn = $("#home-sound-btn");
     if (homeBtn) homeBtn.classList.toggle("is-muted", !state.sound);
-  }
-
-  function updateControllers(list) {
-    const previousCount = state.controllers.length;
-    state.controllers = (list || [])
-      .filter((c) => c && c.index != null)
-      .sort((a, b) => a.index - b.index)
-      .slice(0, 8)
-      .map((c) => ({
-        ...c,
-        short: c.short || shortControllerName(c.name || c.id || "", c.index),
-      }));
-    renderControllerChips();
-    renderInputHints();
-    if (isOverlayOpen("pair-overlay")) {
-      renderPairStatus();
-      if (state.controllers.length > previousCount) {
-        const latest = state.controllers[state.controllers.length - 1];
-        toast(`已连接 ${latest.short || "手柄"}`);
-        Sound.select();
-      }
-    }
-    if (
-      state.controllers.length &&
-      previousCount === 0 &&
-      state.screen === "home" &&
-      !state.nativeBridge
-    ) {
-      toast("手柄已连接 · 可以按 A 开始");
-    }
-    if (state.screen === "game" && previousCount > 0 && state.controllers.length < previousCount) {
-      toast("有手柄断开连接，仍可用鼠标继续");
-    }
   }
 
   function configureHumanSeats() {
@@ -1129,10 +1027,6 @@
     state.beginner = !!game.options.beginnerHints;
     state.difficulty = DIFFICULTY_NAMES[game.options.difficulty] ? game.options.difficulty : state.difficulty;
     state.settings.difficulty = state.difficulty;
-    state.controllers.slice(0, state.humanSeats.length).forEach((controller, i) => {
-      game.options.controllerSlots[state.humanSeats[i]] = controller.index;
-      game.players[state.humanSeats[i]].controllerSlot = controller.index;
-    });
     state.selected.clear();
     state.hintIds.clear();
     state.paused = false;
@@ -1219,16 +1113,6 @@
 
   /* ============================ 开局 ============================ */
 
-  /** 7777 / 8888：发完牌后按引擎里的同一套算法发牌。 */
-  function applyOpeningCheat(game) {
-    const code = state.cheatDeal;
-    if ((code !== "7777" && code !== "8888") || !game) return null;
-    const seat = (game.options.humanSeats && game.options.humanSeats[0]) ?? 0;
-    const result = E.boostOpeningHand(game, seat, { code });
-    state.cheatDeal = null;
-    return result;
-  }
-
   function startGame(beginner) {
     Voice.stop();
     closeAllOverlays();
@@ -1242,22 +1126,16 @@
     state.aiPending = false;
     state.paused = false;
     state.actionEcho = null;
-    const controllerSlots = {};
-    state.controllers.slice(0, state.humanSeats.length).forEach((controller, i) => {
-      controllerSlots[state.humanSeats[i]] = controller.index;
-    });
     state.game = new E.Game({
       humanSeats: state.humanSeats.slice(),
       difficulty: state.difficulty,
       openHands: state.openHands,
-      controllerSlots,
       beginnerHints: state.beginner,
       rng: Math.random,
     });
     state.game.players[0].name = state.settings.onlineName || "你";
     state.announcedHand = 0;
     state.game.startMatch();
-    const cheated = applyOpeningCheat(state.game);
     // 调试与自动化测试入口（不影响正常游玩）
     window.__gd = state.game;
     window.__gdState = state;
@@ -1269,10 +1147,6 @@
     rollAvatars();
     showScreen("game");
     renderGame();
-    if (state.counterPending) {
-      state.counterPending = false;
-      setCounterOpen(true);
-    }
     dealAnimation();
     Sound.deal();
     saveGame();
@@ -1281,11 +1155,6 @@
     } else {
       scheduleAI();
     }
-    if (cheated) {
-      toast(
-        `作弊码 ${cheated.code} 生效（只此一局）：${cheated.bombs} 副炸弹 · ${cheated.specials} 张王/逢人配 · ${cheated.highCards} 张 10 以上`
-      );
-    }
   }
 
   function showScreen(screen) {
@@ -1293,7 +1162,6 @@
       postNative({ type: "table-visible", visible: screen === "game" });
     }
     state.screen = screen;
-    renderCounter();
     $("#screen-home").classList.toggle("is-active", screen === "home");
     $("#screen-game").classList.toggle("is-active", screen === "game");
     $("#screen-lobby")?.classList.toggle("is-active", screen === "lobby");
@@ -1557,56 +1425,7 @@
     syncOwnHand();
     syncActions();
     renderPeekHands();
-    renderCounter();
     requestAnimationFrame(layoutHand);
-  }
-
-  /* ---------- 记牌器（9999） ---------- */
-  // 只数“还没出现的牌”：两副牌每个点数 8 张，王各 2 张；去掉自己（和同机真人）手里的、
-  // 以及这一局已经打出去的。别人手里的牌、还贡的暗牌都算“还没出现”，不偷看。
-  function renderCounter() {
-    const panel = $("#card-counter");
-    if (!panel) return;
-    panel.hidden = !state.counterOpen || state.screen !== "game" || !state.game;
-    if (panel.hidden) return;
-    const game = state.game;
-    const grid = $("#counter-grid");
-    if (!game || !grid) {
-      if (grid) grid.innerHTML = "";
-      return;
-    }
-    const remaining = new Map();
-    for (let rank = 2; rank <= 14; rank++) remaining.set(rank, 8);
-    remaining.set(16, 2);
-    remaining.set(17, 2);
-    const take = (card) => {
-      if (!card || !remaining.has(card.rank)) return;
-      remaining.set(card.rank, Math.max(0, remaining.get(card.rank) - 1));
-    };
-    for (const seat of state.humanSeats) {
-      const player = game.players[seat];
-      if (player) player.hand.forEach(take);
-    }
-    (game.playedCards || []).forEach(take);
-    const ranks = [...Array(13).keys()].map((i) => i + 2).concat([16, 17]);
-    grid.innerHTML = ranks
-      .map((rank) => {
-        const count = remaining.get(rank);
-        const joker = rank >= 16;
-        const classes = ["counter-cell"];
-        if (joker) classes.push("is-joker");
-        if (!joker && rank === game.level) classes.push("is-level");
-        if (count === 0) classes.push("is-empty");
-        else if (!joker && count >= 4) classes.push("is-bomb");
-        const label = joker ? (rank === 17 ? "大王" : "小王") : E.rankLabel(rank);
-        return `<div class="${classes.join(" ")}" data-rank="${rank}" title="${label}：${count} 张还没出现"><b>${label}</b><small>${count}</small></div>`;
-      })
-      .join("");
-  }
-
-  function setCounterOpen(open) {
-    state.counterOpen = !!open;
-    renderCounter();
   }
 
   /** 每一步行动之后调用：只更新有变化的部分。 */
@@ -1627,7 +1446,6 @@
     syncOwnHand();
     if (beforeHand) animateHandShift(beforeHand);
     syncActions();
-    renderCounter();
   }
 
   function renderHeader() {
@@ -3409,7 +3227,6 @@
       showMatch();
       return;
     }
-    const cheated = applyOpeningCheat(game);
     const firstHuman = state.humanSeats.find((s) => game.players[s].hand.length) ?? state.humanSeats[0];
     state.viewSeat = game.turn != null && game.players[game.turn]?.isHuman ? game.turn : firstHuman;
     state.lastHumanSeat = state.viewSeat;
@@ -3501,8 +3318,6 @@
     state.hintIds.clear();
     closeAllOverlays();
     closeTutorial(true);
-    state.counterPending = false;
-    setCounterOpen(false);
   }
 
   /* ============================ 菜单 / 明牌 / 帮助 ============================ */
@@ -3667,15 +3482,18 @@
     const host = $("#help-grid");
     if (!host) return;
     const rows = [
-      ["摇杆", "移动选牌光标", "左、右切换手牌；菜单中上下移动"],
-      ["SL / A", "选牌 / 确认", "按下选中当前牌，再按一次取消"],
-      ["SR / X", "出牌", "把选中的牌打到桌面"],
-      ["B / 按下摇杆", "不出 / 返回", "选了牌时先清空；没选牌时不出"],
-      ["Y / ZL / ZR", "提示", "高亮推荐牌型，并给出教练建议"],
-      ["− / +", "菜单", "暂停、规则、重开或返回首页"],
-      ["双只 Joy-Con", "单人更顺手", "两只都控制你的座位"],
-      ["鼠标", "备用操作", "点击牌面选牌，按钮出牌或不出"],
-      ["R 肩键 / 键盘 F", "同花顺", "找出手里的一组同花顺，整组移到手牌最左边并选中；再按一次换下一组"],
+      ["← ↑ ↓ →", "移动光标", "切换手牌或按钮焦点"],
+      ["Space", "选牌", "选中光标下的牌，再按一次取消"],
+      ["Enter", "出牌", "把选中的牌打到桌面"],
+      ["P / Backspace", "不出", "这一轮不出"],
+      ["H", "提示", "高亮推荐牌型，并给出建议"],
+      ["C", "清空", "清空当前选中的所有牌"],
+      ["S", "切换理牌", "立体 / 智能 / 按点数"],
+      ["F", "同花顺", "找出手里的一组同花顺，整组移到手牌最左边并选中；再按一次换下一组"],
+      ["J", "牌局记录", "回看每一手"],
+      ["R", "规则", "打开规则说明"],
+      ["?", "逢人配", "查看逢人配说明"],
+      ["Esc", "取消 / 返回", "清空选牌，或关闭当前弹窗"],
     ];
     host.innerHTML = rows
       .map(
@@ -3791,55 +3609,6 @@
   function renderHomeAvatar() {
     const btn = $("#home-avatar-btn");
     if (btn) btn.innerHTML = AVATARS[avatarIndexOf(state.settings.avatar)].svg;
-  }
-
-  /* ============================ 连接手柄 ============================ */
-  // 配对由 macOS 完成，这里只负责讲清楚步骤，并实时显示有没有连上。
-
-  function openPairDialog() {
-    const overlay = $("#pair-overlay");
-    if (!overlay) return;
-    if (state.screen === "game" && state.game) state.paused = true;
-    overlay.hidden = false;
-    renderPairStatus();
-    Sound.select();
-    applyUiFocus();
-  }
-
-  function closePairDialog() {
-    const overlay = $("#pair-overlay");
-    if (overlay) overlay.hidden = true;
-    syncPauseAfterOverlayClose();
-    applyUiFocus();
-  }
-
-  function renderPairStatus() {
-    const box = $("#pair-status");
-    if (!box || $("#pair-overlay").hidden) return;
-    const list = state.controllers;
-    box.classList.toggle("is-connected", list.length > 0);
-    if (list.length) {
-      const names = list.map((controller) => controller.short || `手柄 ${controller.index + 1}`).join("、");
-      box.innerHTML = `<i></i><span>已连接：${escapeHTML(names)}。回到牌桌就能用。</span>`;
-      return;
-    }
-    box.innerHTML =
-      `<i></i><span>` +
-      (state.nativeBridge
-        ? "还没检测到手柄。配对好以后按手柄上任意一个键，这里会自动变成已连接。"
-        : "还没检测到手柄。请先按上面的步骤在系统里完成配对。") +
-      `</span>`;
-  }
-
-  function rescanControllers() {
-    // 让 App 外壳把手柄列表重新同步一遍；在浏览器里只能刷新一次游戏手柄 API。
-    if (!postNative({ type: "rescan" })) refreshBrowserControllers(readGamepads());
-    renderPairStatus();
-    toast("已重新检测");
-  }
-
-  function openBluetoothSettings() {
-    if (!postNative({ type: "open-bluetooth" })) toast("请打开「系统设置 → 蓝牙」");
   }
 
   /* ============================ 结算：剩下的牌 ============================ */
@@ -4274,7 +4043,6 @@
       "settlement-overlay",
       "match-overlay",
       "settings-overlay",
-      "pair-overlay",
       "history-overlay",
       "wild-overlay",
       "confirm-overlay",
@@ -4305,7 +4073,6 @@
       "openhands-overlay",
       "help-overlay",
       "settings-overlay",
-      "pair-overlay",
       "history-overlay",
       "wild-overlay",
       "confirm-overlay",
@@ -4983,7 +4750,7 @@
     feedback.className = `tutorial-feedback${error ? " error" : ""}`;
   }
 
-  /* ============================ 手柄与焦点 ============================ */
+  /* ============================ 键盘焦点 ============================ */
 
   function isOverlayOpen(id) {
     const el = document.getElementById(id);
@@ -4994,7 +4761,6 @@
     if (state.tutorialOpen) return $("#tutorial-overlay");
     if (isOverlayOpen("confirm-overlay")) return $("#confirm-overlay");
     if (isOverlayOpen("settings-overlay")) return $("#settings-overlay");
-    if (isOverlayOpen("pair-overlay")) return $("#pair-overlay");
     if (isOverlayOpen("history-overlay")) return $("#history-overlay");
     if (isOverlayOpen("wild-overlay")) return $("#wild-overlay");
     if (isOverlayOpen("match-overlay")) return $("#match-overlay");
@@ -5033,14 +4799,13 @@
     if (scope.id === "match-overlay") return byId("match-again-btn");
     if (scope.id === "confirm-overlay") return byId("confirm-ok-btn");
     if (scope.id === "settings-overlay") return byId("settings-got-it");
-    if (scope.id === "pair-overlay") return byId("pair-close-btn");
     if (scope.id === "history-overlay") return byId("history-got-it");
     if (scope.id === "wild-overlay") return byId("wild-confirm-btn");
     return focusablesIn(scope)[0];
   }
 
   function applyUiFocus() {
-    $$(".is-controller-focus").forEach((el) => el.classList.remove("is-controller-focus"));
+    $$(".is-keyboard-focus").forEach((el) => el.classList.remove("is-keyboard-focus"));
     if (!state.focusActive) return;
     const scope = activeScope();
     const list = focusablesIn(scope);
@@ -5049,7 +4814,7 @@
       state.uiFocus = defaultFocus(scope) || list[0];
     }
     if (state.uiFocus && visibleFocusable(state.uiFocus)) {
-      state.uiFocus.classList.add("is-controller-focus");
+      state.uiFocus.classList.add("is-keyboard-focus");
     }
   }
 
@@ -5156,82 +4921,7 @@
     syncHandSelectionClasses();
   }
 
-  function handleTutorialAction(index, action) {
-    state.focusActive = true;
-    const step = TUTORIAL_STEPS[state.tutorialStep];
-    if (!step) return;
-    if (action === "menu") {
-      closeTutorial();
-      return;
-    }
-    if (action === "back") {
-      if (state.tutorialSelection.size) {
-        state.tutorialSelection.clear();
-        renderTutorialStage(step);
-        setTutorialFeedback("已清空选择。", false);
-        return;
-      }
-      tutorialBack();
-      return;
-    }
-    if (step.task === "quiz") {
-      if (["left", "right", "up", "down"].includes(action)) {
-        if (!state.uiFocus || !state.uiFocus.closest("#tutorial-demo")) {
-          state.uiFocus = $("#tutorial-demo .quiz-option");
-        }
-        moveUiFocus(action);
-        return;
-      }
-      if (action === "confirm") {
-        const options = $$("#tutorial-demo .quiz-option");
-        const target =
-          state.uiFocus && options.includes(state.uiFocus)
-            ? state.uiFocus
-            : options[0];
-        if (target) target.click();
-        return;
-      }
-      if (action === "play") {
-        if (state.tutorialSolved[step.id]) tutorialNext();
-        else {
-          const target = $("#tutorial-demo .quiz-option");
-          if (target) target.click();
-        }
-        return;
-      }
-      return;
-    }
-    if (step.task) {
-      if (["left", "right", "up", "down"].includes(action)) {
-        const cards = $$("#tutorial-demo .playing-card");
-        if (!cards.length) return;
-        const delta = action === "left" || action === "up" ? -1 : 1;
-        state.tutorialFocus = (state.tutorialFocus + delta + cards.length) % cards.length;
-        cards.forEach((card, i) => card.classList.toggle("is-focus", i === state.tutorialFocus));
-        return;
-      }
-      if (action === "confirm") {
-        if (state.tutorialSolved[step.id]) {
-          tutorialNext();
-          return;
-        }
-        const cards = $$("#tutorial-demo .playing-card");
-        const target = cards[state.tutorialFocus];
-        if (target) target.click();
-        return;
-      }
-      if (action === "play") {
-        if (state.tutorialSolved[step.id]) tutorialNext();
-        else if (step.submit) checkTutorialTask(step, true);
-        else setTutorialFeedback("先选出符合提示的牌。", true);
-        return;
-      }
-      return;
-    }
-    if (action === "confirm" || action === "play") tutorialNext();
-  }
-
-  function handleTributeAction(index, action) {
+  function handleTributeAction(action) {
     const game = state.game;
     if (!game || !game.tribute || !game.tribute.pendingReturn) return;
     const recipient = game.tribute.pendingReturn.recipient;
@@ -5267,142 +4957,8 @@
     }
   }
 
-  function handleControllerAction(index, action) {
-    if (!action) return;
-    state.focusActive = true;
-    setInputMode("controller");
-    if (state.tutorialOpen) {
-      handleTutorialAction(index, action);
-      return;
-    }
-    if (isOverlayOpen("confirm-overlay")) {
-      if (action === "confirm" || action === "play") closeConfirm(true);
-      else if (action === "back" || action === "menu") closeConfirm(false);
-      else if (["left", "right", "up", "down"].includes(action)) moveUiFocus(action);
-      return;
-    }
-    if (isOverlayOpen("pair-overlay")) {
-      if (action === "back" || action === "menu") closePairDialog();
-      else if (["left", "right", "up", "down"].includes(action)) moveUiFocus(action);
-      else if (action === "confirm" || action === "play") clickUiFocus();
-      return;
-    }
-    if (isOverlayOpen("settings-overlay")) {
-      if (action === "back" || action === "menu") closeSettings();
-      else if (["left", "right", "up", "down"].includes(action)) moveUiFocus(action);
-      else if (action === "confirm" || action === "play") clickUiFocus();
-      return;
-    }
-    if (isOverlayOpen("history-overlay")) {
-      if (["back", "menu", "confirm", "play"].includes(action)) closeHistory();
-      return;
-    }
-    if (isOverlayOpen("wild-overlay")) {
-      if (["back", "menu", "confirm", "play"].includes(action)) closeWildHelp();
-      return;
-    }
-    if (isOverlayOpen("rules-overlay")) {
-      if (["back", "menu", "confirm", "play"].includes(action)) closeRules();
-      return;
-    }
-    if (isOverlayOpen("openhands-overlay")) {
-      if (["back", "menu", "confirm", "play"].includes(action)) closeOpenHands();
-      return;
-    }
-    if (isOverlayOpen("help-overlay")) {
-      if (["back", "menu", "confirm", "play"].includes(action)) closeHelp();
-      return;
-    }
-    if (isOverlayOpen("menu-overlay")) {
-      if (action === "menu" || action === "back") closeMenu();
-      else if (["left", "right", "up", "down"].includes(action)) moveUiFocus(action);
-      else if (action === "confirm" || action === "play") clickUiFocus();
-      return;
-    }
-    if (isOverlayOpen("settlement-overlay")) {
-      if (action === "confirm" || action === "play") continueAfterResult();
-      return;
-    }
-    if (isOverlayOpen("match-overlay")) {
-      if (action === "confirm" || action === "play") restartMatch();
-      else if (action === "back" || action === "menu") goHome();
-      return;
-    }
-    if (isOverlayOpen("tribute-overlay")) {
-      handleTributeAction(index, action);
-      return;
-    }
-    if (state.screen === "home") {
-      if (action === "menu") {
-        openRules();
-        return;
-      }
-      if (action === "play") {
-        openTutorial();
-        return;
-      }
-      if (["left", "right", "up", "down"].includes(action)) {
-        moveUiFocus(action);
-        return;
-      }
-      if (action === "confirm") clickUiFocus();
-      return;
-    }
-    if (state.screen !== "game" || !state.game) return;
-    if (action === "menu") {
-      openMenu();
-      return;
-    }
-    if (state.game.phase !== "playing") return;
-    const activeSeat = state.game.turn;
-    if (activeSeat == null) return;
-    const player = state.game.players[activeSeat];
-    if (!player || !player.isHuman) return;
-    if (state.viewSeat !== activeSeat) state.viewSeat = activeSeat;
-    const soloHuman = state.humanSeats.length === 1;
-    if (
-      !soloHuman &&
-      player.controllerSlot != null &&
-      index != null &&
-      player.controllerSlot !== index
-    ) {
-      return;
-    }
-    if (["left", "right", "up", "down"].includes(action)) {
-      const variants = $("#play-interpretation");
-      if ((action === "up" || action === "down") && variants && !variants.hidden) {
-        const step = action === "up" ? -1 : 1;
-        variants.selectedIndex = (variants.selectedIndex + step + variants.length) % variants.length;
-        variants.dispatchEvent(new Event("change"));
-        return;
-      }
-      moveHandFocus(action);
-      return;
-    }
-    if (action === "confirm") {
-      const hand = player.hand;
-      const card = hand[state.focusIndex];
-      if (card) toggleCard(card.id);
-      return;
-    }
-    if (action === "play") {
-      playSelected();
-      return;
-    }
-    if (action === "back") {
-      if (state.selected.size) clearSelection();
-      else passTurn();
-      return;
-    }
-    if (action === "hint") {
-      requestHint();
-      return;
-    }
-    if (action === "clear") clearSelection();
-    if (action === "flush") showStraightFlush();
-  }
-
-  window.GDControllerBridge = {
+  /** App 外壳回话：内置联机服务器开好了（或者没开成）。 */
+  window.GDAppBridge = {
     receive(payload) {
       let data = payload;
       if (typeof payload === "string") {
@@ -5413,140 +4969,9 @@
         }
       }
       if (!data || !data.type) return;
-      state.nativeBridge = true;
-      if (data.type === "controllers" || data.type === "hello") {
-        updateControllers(data.controllers || []);
-      } else if (data.type === "action") {
-        handleControllerAction(data.index, data.action);
-      } else if (data.type === "server") {
-        // App 外壳回话：内置服务器开好了（或者没开成）
-        if (Online.serverWaiter) Online.serverWaiter(data);
-      }
-    },
-    setControllers(controllers) {
-      state.nativeBridge = true;
-      updateControllers(controllers || []);
-    },
-    action(index, action) {
-      state.nativeBridge = true;
-      handleControllerAction(index, action);
+      if (data.type === "server" && Online.serverWaiter) Online.serverWaiter(data);
     },
   };
-
-  /* ---------- 浏览器 Gamepad API 回退 ---------- */
-
-  const gamepadState = {
-    connected: [],
-    prevButtons: new Map(),
-    nav: new Map(),
-  };
-
-  function readGamepads() {
-    if (state.nativeBridge) return [];
-    if (!navigator.getGamepads) return [];
-    const pads = [];
-    let list = [];
-    try {
-      list = Array.from(navigator.getGamepads() || []);
-    } catch (e) {
-      return [];
-    }
-    for (const pad of list) {
-      if (pad && pad.connected) pads.push(pad);
-    }
-    return pads;
-  }
-
-  function refreshBrowserControllers(pads) {
-    const signature = pads.map((p) => `${p.index}:${p.id}`).join("|");
-    if (signature === gamepadState.signature) return;
-    gamepadState.signature = signature;
-    updateControllers(
-      pads.map((pad) => ({
-        index: pad.index,
-        name: pad.id,
-        id: pad.id,
-        short: shortControllerName(pad.id, pad.index),
-      }))
-    );
-  }
-
-  function gamepadBindings(pad) {
-    const id = String(pad.id || "");
-    const leftJoyCon = /joy-con\s*\(l\)|joy-con l/i.test(id);
-    if (leftJoyCon) {
-      return {
-        confirm: [4],
-        play: [5],
-        back: [6],
-        hint: [7],
-        menu: [8],
-      };
-    }
-    return {
-      confirm: [0],
-      back: [1],
-      play: [2],
-      hint: [3],
-      clear: [4],
-      flush: [5],
-      menu: [9],
-    };
-  }
-
-  function pollGamepads(now) {
-    const pads = readGamepads();
-    if (pads.length || gamepadState.connected.length) {
-      refreshBrowserControllers(pads);
-      gamepadState.connected = pads;
-    }
-    for (const pad of pads) {
-      const bindings = gamepadBindings(pad);
-      for (const action of Object.keys(bindings)) {
-        const pressed = bindings[action].some((i) => pad.buttons[i] && pad.buttons[i].pressed);
-        const key = `${pad.index}:${action}`;
-        const was = !!gamepadState.prevButtons.get(key);
-        if (pressed && !was) handleControllerAction(pad.index, action);
-        gamepadState.prevButtons.set(key, pressed);
-      }
-      const dpad = [
-        ["up", 12],
-        ["down", 13],
-        ["left", 14],
-        ["right", 15],
-      ];
-      for (const [action, index] of dpad) {
-        const pressed = pad.buttons[index] && pad.buttons[index].pressed;
-        const key = `${pad.index}:${action}`;
-        const was = !!gamepadState.prevButtons.get(key);
-        if (pressed && !was) handleControllerAction(pad.index, action);
-        gamepadState.prevButtons.set(key, pressed);
-      }
-      // 摇杆导航：首次 300ms，之后 120ms 连发
-      const ax = pad.axes[0] || 0;
-      const ay = pad.axes[1] || 0;
-      const dead = 0.62;
-      let direction = null;
-      if (Math.abs(ax) > dead || Math.abs(ay) > dead) {
-        if (Math.abs(ax) > Math.abs(ay)) direction = ax < 0 ? "left" : "right";
-        else direction = ay < 0 ? "up" : "down";
-      }
-      const navKey = `${pad.index}:stick`;
-      const nav = gamepadState.nav.get(navKey) || { dir: null, next: 0 };
-      if (direction) {
-        if (nav.dir !== direction || now >= nav.next) {
-          handleControllerAction(pad.index, direction);
-          nav.dir = direction;
-          nav.next = now + (nav.dir === direction ? 120 : 300);
-        }
-      } else {
-        nav.dir = null;
-        nav.next = 0;
-      }
-      gamepadState.nav.set(navKey, nav);
-    }
-    requestAnimationFrame(pollGamepads);
-  }
 
   /* ============================ 键盘 ============================ */
 
@@ -5554,9 +4979,6 @@
     // 在输入框里打字时，不响应快捷键
     if (event.target && /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName)) return;
     const key = event.key;
-    if (key !== "Control" && key !== "Shift" && key !== "Alt" && key !== "Meta") {
-      setInputMode("keyboard");
-    }
     if (state.tutorialOpen) {
       if (key === "Escape") {
         closeTutorial();
@@ -5600,17 +5022,6 @@
       }
       return;
     }
-    if (isOverlayOpen("pair-overlay")) {
-      if (key === "Escape") closePairDialog();
-      else if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(key)) {
-        moveUiFocus(key.replace("Arrow", "").toLowerCase());
-        event.preventDefault();
-      } else if (key === "Enter" || key === " ") {
-        clickUiFocus();
-        event.preventDefault();
-      }
-      return;
-    }
     if (isOverlayOpen("settings-overlay")) {
       if (key === "Escape") closeSettings();
       else if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(key)) {
@@ -5632,10 +5043,10 @@
     }
     if (isOverlayOpen("tribute-overlay")) {
       if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(key)) {
-        handleTributeAction(0, key.replace("Arrow", "").toLowerCase());
+        handleTributeAction(key.replace("Arrow", "").toLowerCase());
         event.preventDefault();
       } else if (key === "Enter") {
-        handleTributeAction(0, "confirm");
+        handleTributeAction("confirm");
         event.preventDefault();
       }
       return;
@@ -5729,167 +5140,9 @@
     if (key === "c") clearSelection();
   }
 
-  /* ============================ 作弊码 ============================ */
-  // 7777 / 8888：单机开局给自己保底炸弹 + 随机王和大牌；9999：开关记牌器。
-  // 连续输入，不占输入框；在名字框里打字时不会误触发。
-
-  function cheatBoost(code) {
-    const label =
-      code === "7777"
-        ? "2~5 副炸弹 + 3~4 张王/逢人配，10 以下散牌 1~3 张"
-        : "3~6 副炸弹 + 4~5 张王/逢人配，10 以下散牌 1 张";
-    if (Online.net) {
-      // 联机由服务器发牌：客户端只把“哪一局要这个码”交给服务器，发完牌服务器就清掉。
-      if (!Online.view || Online.view.me.seat == null) {
-        toast(`先在大厅入座，再连点 ${code} 对应的位置`, true);
-        return;
-      }
-      const next = Online.inGame || Online.view.room.stage !== "lobby";
-      Online.net.act({ type: "cheat", code }).then((result) => {
-        if (result.ok) toast(`${code} 已记下：${next ? "下一局" : "这局"}发牌时生效，只此一局`);
-        else toast(result.error || `${code} 没能生效`, true);
-      });
-      return;
-    }
-    state.cheatDeal = code;
-    toast(`${code} 已记下：下一局发牌时生效，只此一局（${label}）`);
-  }
-
-  function cheatCounter() {
-    if (!state.game) {
-      state.counterPending = !state.counterPending;
-      toast(state.counterPending ? "9999 已记下：开局后自动打开记牌器" : "已取消：开局时不自动打开记牌器");
-      return;
-    }
-    setCounterOpen(!state.counterOpen);
-    toast(state.counterOpen ? "记牌器已打开（再连点 4 下关闭）" : "记牌器已关闭");
-  }
-
-  /** 大厅里连点自己的头像/座位卡 4 下：弹出作弊码选择，手机联机也能用。 */
-  function openCheatMenu() {
-    document.querySelector(".cheat-overlay")?.remove();
-    const overlay = document.createElement("div");
-    overlay.className = "overlay cheat-overlay";
-    overlay.innerHTML = `
-      <div class="modal cheat-modal" role="dialog" aria-modal="true" aria-label="作弊码">
-        <p class="eyebrow small">CHEAT CODES</p>
-        <h2>作弊码</h2>
-        <p class="modal-sub">只对下一局生效，一次一局；手机和电脑通用。</p>
-        <div class="cheat-options">
-          <button class="table-btn primary" type="button" data-cheat="7777"><b>7777</b><small>2~5 副炸弹 · 3~4 张王/逢人配 · 低点散牌 1~3 张</small></button>
-          <button class="table-btn primary" type="button" data-cheat="8888"><b>8888</b><small>3~6 副炸弹 · 4~5 张王/逢人配 · 低点散牌 1 张</small></button>
-          <button class="table-btn ghost" type="button" data-cheat="9999"><b>9999</b><small>打开 / 关闭记牌器</small></button>
-        </div>
-        <button class="table-btn ghost cheat-close" type="button">关闭</button>
-      </div>
-    `;
-    document.body.appendChild(overlay);
-    const close = () => overlay.remove();
-    overlay.addEventListener("click", (event) => {
-      if (event.target === overlay) close();
-    });
-    overlay.querySelector(".cheat-close")?.addEventListener("click", close);
-    overlay.querySelectorAll("[data-cheat]").forEach((button) => {
-      button.addEventListener("click", () => {
-        const code = button.dataset.cheat;
-        close();
-        if (code === "9999") cheatCounter();
-        else cheatBoost(code);
-      });
-    });
-  }
-
-  /** 连点指定位置 4 下（2.2 秒内）触发对应作弊码；手机和电脑都一样。 */
-  function bindSecretTaps() {
-    const taps = new Map();
-    const flash = (el) => {
-      el.classList.remove("is-secret-tap");
-      void el.offsetWidth;
-      el.classList.add("is-secret-tap");
-      setTimeout(() => el.classList.remove("is-secret-tap"), 280);
-    };
-    const tap = (key, action, el) => {
-      if (el) flash(el);
-      const now = Date.now();
-      const item = taps.get(key);
-      if (!item || now - item.last > 2200) {
-        taps.set(key, { count: 1, last: now });
-        return;
-      }
-      item.count += 1;
-      item.last = now;
-      if (item.count >= 4) {
-        taps.delete(key);
-        haptic(false);
-        action();
-      }
-    };
-    const bind = (selector, key, action) => {
-      const el = document.querySelector(selector);
-      if (!el) return;
-      el.addEventListener("click", (event) => {
-        event.preventDefault();
-        tap(key, action, el);
-      });
-    };
-    bind(".game-brand", "7777", () => cheatBoost("7777")); // 左上角“第 X 局”这一块，连点 4 下
-    bind("#level-team-0", "8888", () => cheatBoost("8888")); // 第一个级牌，连点 4 下
-    bind("#level-team-1", "9999", () => cheatCounter()); // 第二个级牌，连点 4 下
-
-    // 联机大厅没有“第几局”和级牌：连点自己的头像/座位卡 4 下，打开作弊码选择面板
-    const lobbySeats = document.querySelector("#lobby-seats");
-    lobbySeats?.addEventListener("click", (event) => {
-      if (event.target.closest("button, .link-btn")) return;
-      const seat = event.target.closest(".lobby-seat.is-me");
-      if (!seat) return;
-      event.preventDefault();
-      if (seat) flash(seat);
-      const now = Date.now();
-      const item = taps.get("lobby-avatar");
-      if (!item || now - item.last > 2200) {
-        taps.set("lobby-avatar", { count: 1, last: now });
-        return;
-      }
-      item.count += 1;
-      item.last = now;
-      if (item.count >= 4) {
-        taps.delete("lobby-avatar");
-        haptic(false);
-        openCheatMenu();
-      }
-    });
-
-    // 电脑上保留数字键作为备用（手机用上面的连点）；在名字输入框里不会误触发
-    let keyBuffer = "";
-    let keyAt = 0;
-    document.addEventListener("keydown", (event) => {
-      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.repeat) return;
-      const target = event.target;
-      if (target && (target.closest?.("input, textarea, select, [contenteditable='true'], [contenteditable='']") || target.isContentEditable)) return;
-      const key = event.key;
-      if (!key || key.length !== 1 || !/[a-zA-Z0-9]/.test(key)) {
-        keyBuffer = "";
-        return;
-      }
-      const now = Date.now();
-      if (now - keyAt > 2200) keyBuffer = "";
-      keyAt = now;
-      keyBuffer = (keyBuffer + key.toUpperCase()).slice(-8);
-      for (const code of ["7777", "8888", "9999"]) {
-        if (!keyBuffer.endsWith(code)) continue;
-        keyBuffer = "";
-        haptic(false);
-        if (code === "9999") cheatCounter();
-        else cheatBoost(code);
-        break;
-      }
-    });
-  }
-
   /* ============================ 初始化 ============================ */
 
   function bindEvents() {
-    bindSecretTaps();
     $("#start-known-btn")?.addEventListener("click", () => {
       Sound.ensure();
       Sound.select();
@@ -5912,8 +5165,6 @@
     $("#home-rules-btn")?.addEventListener("click", openRules);
     $("#home-settings-btn")?.addEventListener("click", openSettings);
     $("#home-sound-btn")?.addEventListener("click", toggleSound);
-    $("#home-controller-chips")?.addEventListener("click", openPairDialog);
-    $("#home-pair-btn")?.addEventListener("click", openPairDialog);
     $("#play-interpretation")?.addEventListener("change", (event) => {
       state.interpretation = { key: event.target.dataset.key, id: event.target.value };
       syncActions();
@@ -6196,25 +5447,6 @@
       openMenu();
     });
     $("#menu-help-btn")?.addEventListener("click", openHelp);
-    $("#menu-pair-btn")?.addEventListener("click", () => {
-      $("#menu-overlay").hidden = true;
-      openPairDialog();
-    });
-    $("#help-pair-btn")?.addEventListener("click", () => {
-      closeHelp();
-      openPairDialog();
-    });
-    $("#pair-help-btn")?.addEventListener("click", () => {
-      closePairDialog();
-      openHelp();
-    });
-    $("#pair-close-btn")?.addEventListener("click", closePairDialog);
-    $("#pair-close-x")?.addEventListener("click", closePairDialog);
-    $("#pair-rescan-btn")?.addEventListener("click", rescanControllers);
-    $("#pair-open-bt")?.addEventListener("click", openBluetoothSettings);
-    $("#pair-overlay")?.addEventListener("click", (event) => {
-      if (event.target === $("#pair-overlay")) closePairDialog();
-    });
     // 牌桌上点自己的头像就能换
     $("#seat-south")?.addEventListener("click", (event) => {
       if (event.target.closest(".avatar")) openSettings();
@@ -6283,10 +5515,6 @@
     $("#settings-reset-btn")?.addEventListener("click", resetSettings);
     $("#settings-overlay")?.addEventListener("click", (event) => {
       if (event.target === $("#settings-overlay")) closeSettings();
-    });
-    $("#counter-close")?.addEventListener("click", () => {
-      setCounterOpen(false);
-      toast("记牌器已关闭");
     });
     $("#history-close-btn")?.addEventListener("click", closeHistory);
     $("#history-got-it")?.addEventListener("click", closeHistory);
@@ -6357,18 +5585,11 @@
     document.addEventListener(
       "pointerdown",
       () => {
-        setInputMode("pointer");
         state.focusActive = false;
-        $$(".is-controller-focus").forEach((el) => el.classList.remove("is-controller-focus"));
+        $$(".is-keyboard-focus").forEach((el) => el.classList.remove("is-keyboard-focus"));
       },
       true
     );
-    window.addEventListener("gamepadconnected", () => {
-      setTimeout(() => refreshBrowserControllers(readGamepads()), 80);
-    });
-    window.addEventListener("gamepaddisconnected", () => {
-      setTimeout(() => refreshBrowserControllers(readGamepads()), 80);
-    });
   }
 
   function toggleSound() {
@@ -7170,10 +6391,6 @@
       state.announcedFirst = game.finishOrder.length > 0;
       state.announcedDouble = !!game.roundResult?.doubleDown;
       renderGame();
-      if (state.counterPending) {
-        state.counterPending = false;
-        setCounterOpen(true);
-      }
       if (game.phase === "roundEnd") {
         queueRoundResult();
       } else if (!previous && game.players.some((player) => player.handCount < 27)) {
@@ -7204,7 +6421,6 @@
       Online.readyAt = Date.now() + view.room.ready.secondsLeft * 1000;
     }
     if (previous && !view.room.paused && game.phase === "playing") scheduleAutoPass();
-    renderCounter();
     syncTurnClock();
     syncReadyButtons();
   }
@@ -7503,10 +6719,8 @@
     syncSettingsUI();
     updateSoundButtons();
     configureHumanSeats();
-    document.body.dataset.inputMode = state.inputMode;
     refreshResumeCard();
     state.uiFocus = $("#start-known-btn");
-    requestAnimationFrame(pollGamepads);
     // 小闹钟每 250 毫秒走一格；不轮到自己、暂停、结算时自动收起来
     setInterval(syncTurnClock, 250);
     const persistGame = () => {

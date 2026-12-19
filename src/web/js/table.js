@@ -118,7 +118,6 @@
       this.stage = "lobby"; // lobby | playing | roundOver | matchOver
       this.stageAt = 0;
       this.ready = new Set();
-      this.cheatSeats = new Map(); // 大厅里按了 7777/8888 的座位 → 作弊码
       this.botDue = new Map(); // 哪个座位轮到电脑代打、什么时候出
       this.holdUntil = 0; // 发牌后先让动画播完，电脑再动手
       this.emptySince = null; // 牌桌上一个人都没有，是从什么时候开始的
@@ -373,7 +372,6 @@
     leave(id) {
       const seat = this.seatOf(id);
       if (seat) {
-        this.cheatSeats.delete(seat.seat);
         if (this.stage === "lobby") {
           Object.assign(seat, {
             kind: null,
@@ -412,7 +410,6 @@
     /** 这一场散了，牌桌回到大厅。电脑让出位置；真人的座位和名字都留着，回来的人接着坐。 */
     abandon() {
       this.paused = false;
-      this.cheatSeats.clear();
       for (const seat of this.seats) {
         if (seat.kind === "bot") {
           Object.assign(seat, { kind: null, name: "", avatar: 0, connected: false, order: 0 });
@@ -532,14 +529,6 @@
       });
     }
 
-    /** 把排队的 7777/8888 用到刚发好的牌上；用过就清空，只生效一局。 */
-    applyPendingCheats() {
-      for (const [seat, code] of this.cheatSeats) {
-        if (this.seats[seat] && this.seats[seat].kind === "human") E.boostOpeningHand(this.game, seat, { code });
-      }
-      this.cheatSeats.clear();
-    }
-
     newMatch() {
       this.seatWaiting();
       this.matchId++;
@@ -547,7 +536,6 @@
       this.syncNames();
       this.syncHumans();
       this.game.startMatch();
-      this.applyPendingCheats();
       this.beginHand();
       this.changed(); // 开局本身不走规则引擎，得自己说一声“有变化”
     }
@@ -582,14 +570,6 @@
       this.touch(id); // 能发操作来，说明这个人还在线
       const seat = this.seatOf(id);
       const type = action.type;
-
-      if (type === "cheat") {
-        if (!seat) return { ok: false, error: "先入座，再用作弊码" };
-        if (action.code !== "7777" && action.code !== "8888") return { ok: false, error: "作弊码不对" };
-        // 大厅里按下：这局发牌时生效；牌局中按下：下一局发牌时生效。只排一次，发完牌就清掉。
-        this.cheatSeats.set(seat.seat, action.code);
-        return { ok: true, pending: true, next: this.stage !== "lobby" };
-      }
 
       if (type === "seat") {
         if (!seat || this.stage !== "lobby") return { ok: false, error: "只能在开局前换座" };
@@ -820,7 +800,6 @@
         this.syncNames();
         this.syncHumans();
         if (!this.game.nextHand()) return;
-        this.applyPendingCheats();
         this.beginHand();
       } else if (this.stage === "matchOver") {
         this.newMatch();
@@ -889,7 +868,6 @@
           seatName: E.seatName(index),
           team: index % 2,
           isHuman: index === 0,
-          controllerSlot: null,
           hand,
           handCount: source.hand.length,
           finishPlace: source.finishPlace,
@@ -898,7 +876,7 @@
           lastPassSeq: source.lastPassSeq,
         };
       });
-      data.options = { ...(data.options || {}), humanSeats: [0], controllerSlots: {} };
+      data.options = { ...(data.options || {}), humanSeats: [0] };
       data.turn = rel(data.turn);
       if (flip) {
         data.teamLevels = swapPair(data.teamLevels);
