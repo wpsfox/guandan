@@ -12,7 +12,7 @@
   <link rel="apple-touch-icon" href="assets/icon-180.png" />
   <title>掼蛋 · Guandan</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml" />
-  <link rel="stylesheet" href="styles.css?v=20261216-drag-host" />
+  <link rel="stylesheet" href="styles.css?v=20261217-autoplay" />
 </head>
 <body>
   <div id="app">
@@ -209,6 +209,7 @@
         <div class="game-header-actions">
           <button class="round-btn" id="game-history-btn" type="button" title="牌局记录">记录</button>
           <button class="round-btn" id="game-rules-btn" type="button" title="规则">规则</button>
+          <button class="round-btn" id="game-auto-btn" type="button" aria-pressed="false" title="托管：让电脑替我打">托管</button>
           <button class="round-btn" id="flush-btn" type="button" title="找出手里的一组同花顺，整组移到手牌最左边并选中；再按一次换下一组（F）">同花顺</button>
           <button class="round-btn icon-only" id="sort-btn" type="button" title="切换理牌方式（S）" aria-label="切换理牌方式">
             <svg class="sort-icon sort-icon-stack" viewBox="0 0 16 16" aria-hidden="true">
@@ -410,7 +411,7 @@
           <button class="menu-row" id="menu-rules-btn" type="button"><span>查看规则</span><small>R</small></button>
           <button class="menu-row" id="menu-help-btn" type="button"><span>操作说明</span><small>键盘快捷键</small></button>
           <button class="menu-row" id="menu-room-pause-btn" type="button" hidden><span>暂停房间</span></button>
-          <button class="menu-row" id="menu-auto-btn" type="button" hidden><span>让电脑替我打</span><small id="menu-auto-state">关</small></button>
+          <button class="menu-row" id="menu-auto-btn" type="button"><span>托管</span><small id="menu-auto-state">关</small></button>
           <button class="menu-row" id="menu-fullscreen-btn" type="button" hidden><span id="menu-fullscreen-label">全屏</span><small>没有地址栏</small></button>
           <button class="menu-row" id="menu-sound-btn" type="button"><span>声音</span><small id="menu-sound-state">开</small></button>
           <button class="menu-row danger" id="menu-restart-btn" type="button"><span>重新开局</span><small>新的一场</small></button>
@@ -672,11 +673,11 @@
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <div class="deal-flare" id="deal-flare" aria-hidden="true"></div>
 
-  <script src="js/engine.js?v=20261216-drag-host"></script>
-  <script src="js/ai.js?v=20261216-drag-host"></script>
-  <script src="js/hand.js?v=20261216-drag-host"></script>
-  <script src="js/hint.js?v=20261216-drag-host"></script>
-  <script src="js/net.js?v=20261216-drag-host"></script>
-  <script src="js/ui.js?v=20261216-drag-host"></script>
+  <script src="js/engine.js?v=20261217-autoplay"></script>
+  <script src="js/ai.js?v=20261217-autoplay"></script>
+  <script src="js/hand.js?v=20261217-autoplay"></script>
+  <script src="js/hint.js?v=20261217-autoplay"></script>
+  <script src="js/net.js?v=20261217-autoplay"></script>
+  <script src="js/ui.js?v=20261217-autoplay"></script>
 </body>
 </html>

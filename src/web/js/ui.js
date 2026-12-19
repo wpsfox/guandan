@@ -304,6 +304,7 @@
     autoPassToken: 0,
     paused: false,
     aiPending: false,
+    autoPlaying: false, // 单机托管：让电脑替自己打
     uiFocus: null,
     focusActive: false,
     tutorialOpen: false,
@@ -1119,6 +1120,7 @@
     closeTutorial(true);
     configureHumanSeats();
     state.beginner = !!beginner;
+    state.autoPlaying = false;
     state.selected.clear();
     state.hintIds.clear();
     state.flushIds.clear();
@@ -1463,6 +1465,7 @@
       const tag = $(`#level-tag-${team}`);
       if (tag) tag.textContent = game.activeTeam === team ? `本局打 ${levelText(game.level)}` : "";
     }
+    syncAutoButton();
   }
 
   /* ---------- 座位：头像 + 剩余张数 + 头顶状态图标 ---------- */
@@ -1823,7 +1826,7 @@
     const host = $("#big-hand");
     const player = game.players[state.viewSeat];
     if (!host || !player) return;
-    const canInteract = game.phase === "playing" && game.turn === state.viewSeat && player.isHuman;
+    const canInteract = game.phase === "playing" && game.turn === state.viewSeat && player.isHuman && !state.autoPlaying;
     state.selected.forEach((id) => {
       if (!player.hand.some((card) => card.id === id)) state.selected.delete(id);
     });
@@ -1878,7 +1881,7 @@
     if (!game || !host) return;
     const player = game.players[state.viewSeat];
     if (!player) return;
-    const canInteract = game.phase === "playing" && game.turn === state.viewSeat && player.isHuman;
+    const canInteract = game.phase === "playing" && game.turn === state.viewSeat && player.isHuman && !state.autoPlaying;
     player.hand.forEach((_, index) => updateHandCardState(player, index, canInteract));
   }
 
@@ -2281,13 +2284,77 @@
       game.players[state.viewSeat] &&
       game.players[state.viewSeat].isHuman &&
       !state.paused &&
+      !state.autoPlaying &&
       !(Online.inGame && Online.view && (Online.view.me.auto || Online.view.room.paused || Online.sending))
     );
   }
 
+  /** 当前是不是托管状态：联机看服务器里的本人座位，单机看本地开关。 */
+  function autoIsOn() {
+    if (Online.inGame) return !!(Online.view && Online.view.me && Online.view.me.auto);
+    return !!state.autoPlaying;
+  }
+
+  /** 同步牌桌右上角的托管按钮和菜单里的那一行。 */
+  function syncAutoButton() {
+    const on = autoIsOn();
+    const btn = $("#game-auto-btn");
+    if (btn) {
+      btn.classList.toggle("is-on", on);
+      btn.setAttribute("aria-pressed", on ? "true" : "false");
+      btn.textContent = on ? "取消托管" : "托管";
+      btn.title = on ? "托管中：点一下恢复自己打" : "托管：让电脑替我打";
+    }
+    const row = $("#menu-auto-btn");
+    if (row) row.hidden = !state.game;
+    const stateLabel = $("#menu-auto-state");
+    if (stateLabel) stateLabel.textContent = on ? "开" : "关";
+  }
+
+  function toggleAuto() {
+    if (Online.inGame) {
+      const on = !(Online.view && Online.view.me.auto);
+      onlineAct({ type: "auto", value: on }).then((result) => {
+        if (result && result.ok) {
+          toast(on ? "已托管：电脑替你打。再点一次或到菜单里取消" : "已取消托管");
+          syncAutoButton();
+        }
+      });
+      return;
+    }
+    if (!state.game) return;
+    const on = !state.autoPlaying;
+    state.autoPlaying = on;
+    clearTimeout(state.aiTimer);
+    state.aiTimer = null;
+    state.aiToken++;
+    if (on) {
+      state.selected.clear();
+      state.hintIds.clear();
+      state.interpretation = null;
+      clearTimeout(state.autoPassTimer);
+      state.autoPassToken++;
+      if (state.game.phase === "playing") scheduleAI();
+      else if (state.game.phase === "tribute" && !state.tributeShow) showTribute();
+      else if (state.game.phase === "roundEnd" && !$("#settlement-overlay")?.hidden) continueAfterResult();
+    } else if (state.game.phase === "playing") {
+      // 托管取消后：轮到电脑的座位继续打；轮到自己时恢复手动，必要时照常自动不出
+      scheduleAI();
+      scheduleAutoPass();
+    }
+    syncOwnHand();
+    syncHandSelectionClasses();
+    syncActions();
+    syncAutoButton();
+    saveGame();
+    toast(on ? "已托管：电脑替你打，再点一次取消" : "已取消托管");
+  }
+
   function toggleCard(cardId) {
     if (!canHumanAct()) {
-      if (state.game && state.game.phase === "playing") toast("还没轮到你出牌");
+      if (state.game && state.game.phase === "playing") {
+        toast(state.autoPlaying ? "托管中，先点「取消托管」" : "还没轮到你出牌");
+      }
       return;
     }
     const player = state.game.players[state.viewSeat];
@@ -2512,6 +2579,7 @@
     const game = state.game;
     if (!game || state.screen !== "game" || game.phase !== "playing") return;
     if (!state.settings.autoPass || state.paused) return;
+    if (state.autoPlaying) return;
     const seat = game.turn;
     if (seat == null || !game.players[seat] || !game.players[seat].isHuman) return;
     if (state.viewSeat !== seat) return;
@@ -2564,7 +2632,8 @@
     }
     if (game.phase !== "playing") return;
     const seat = game.turn;
-    if (seat == null || !game.players[seat] || game.players[seat].isHuman) return;
+    if (seat == null || !game.players[seat]) return;
+    if (game.players[seat].isHuman && !state.autoPlaying) return;
     if (state.paused) {
       state.aiPending = true;
       return;
@@ -2707,6 +2776,15 @@
     if (!pending || (Online.inGame && pending.recipient !== 0)) {
       if (game.phase === "playing") scheduleAI();
       return;
+    }
+    // 单机托管中：还贡也交给电脑挑，别把还贡弹窗留给不在电脑前的人
+    if (!Online.inGame && state.autoPlaying) {
+      const card = game.autoPickReturnCard(pending.recipient);
+      if (card) {
+        state.tributeSelection = card.id;
+        confirmTribute();
+        return;
+      }
     }
     state.paused = true;
     const overlay = $("#tribute-overlay");
@@ -3204,6 +3282,13 @@
     syncReadyButtons();
     if (!Voice.active?.important && !Voice.priority.length) Sound.levelUp();
     applyUiFocus();
+    // 托管中：结算停一下让画面走完，然后自动继续下一局
+    if (!Online.inGame && state.autoPlaying) {
+      setTimeout(() => {
+        if (!state.autoPlaying || state.screen !== "game" || state.game !== game) return;
+        if (!overlay.hidden && game.phase === "roundEnd") continueAfterResult();
+      }, 3200);
+    }
   }
 
   function continueAfterResult() {
@@ -3239,17 +3324,13 @@
     Sound.deal();
     saveGame();
     beginHand();
-    if (cheated) {
-      toast(
-        `作弊码 ${cheated.code} 生效（只此一局）：${cheated.bombs} 副炸弹 · ${cheated.specials} 张王/逢人配 · ${cheated.highCards} 张 10 以上`
-      );
-    }
   }
 
   function showMatch() {
     const game = state.game;
     if (!game || !game.roundResult) return;
     state.paused = true;
+    if (!Online.inGame) state.autoPlaying = false;
     if (!Online.inGame) clearSavedGame(); // 联机时别把单机的存档删了
     const result = game.roundResult;
     const overlay = $("#match-overlay");
@@ -3280,6 +3361,7 @@
     if (!Voice.active?.important && !Voice.priority.length) Sound.win();
     haptic(true);
     applyUiFocus();
+    syncAutoButton();
   }
 
   function restartMatch() {
@@ -3311,6 +3393,7 @@
     state.autoPassToken++;
     state.aiToken++;
     state.aiPending = false;
+    state.autoPlaying = false;
     if (state.game && !wasOnline) saveGame();
     state.paused = false;
     state.game = null;
@@ -3340,14 +3423,12 @@
     $("#menu-restart-btn")?.toggleAttribute("hidden", online);
     $("#menu-regroup-btn").hidden = !online || !canRegroup();
     $("#menu-home-btn span").textContent = online ? "离开房间" : "保存并回首页";
-    $("#menu-auto-btn")?.toggleAttribute("hidden", !online);
     const roomPause = $("#menu-room-pause-btn");
     if (roomPause) {
       roomPause.hidden = !online || !Online.view.me.isHost;
       $("span", roomPause).textContent = online && Online.view.room.paused ? "继续房间" : "暂停房间";
     }
-    const autoState = $("#menu-auto-state");
-    if (autoState) autoState.textContent = online && Online.view.me.auto ? "开" : "关";
+    syncAutoButton();
     const homeNote = $("#menu-home-btn small");
     if (homeNote) homeNote.textContent = online ? "这一局由电脑替你打" : "可随时继续";
     renderNetInfo();
@@ -5458,7 +5539,9 @@
       const card = event.target.closest(".playing-card");
       if (!card) return;
       if (!canHumanAct()) {
-        if (state.game && state.game.phase === "playing") toast("还没轮到你出牌");
+        if (state.game && state.game.phase === "playing") {
+          toast(state.autoPlaying ? "托管中，先点「取消托管」" : "还没轮到你出牌");
+        }
         return;
       }
       event.preventDefault();
@@ -6657,12 +6740,10 @@
       if (button) onlineAct({ type: "config", difficulty: button.dataset.difficulty });
     });
     $("#menu-auto-btn")?.addEventListener("click", () => {
-      const on = !(Online.view && Online.view.me.auto);
-      onlineAct({ type: "auto", value: on }).then((result) => {
-        if (result && result.ok) toast(on ? "已托管：电脑替你打。想自己打，再到菜单里关掉" : "已取消托管");
-      });
+      toggleAuto();
       closeMenu();
     });
+    $("#game-auto-btn")?.addEventListener("click", toggleAuto);
     // 手机全屏
     if (IS_PHONE) {
       document.body.classList.add("is-phone");
