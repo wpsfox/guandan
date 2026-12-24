@@ -1207,6 +1207,12 @@ async function prepare(ctx) {
 }
 
 async function main() {
+  if (typeof WebSocket === "undefined") {
+    // 连 Chrome 用的 WebSocket 是 Node.js 22 才内置的；版本太旧时直接说清楚，别报一个看不懂的错
+    console.error("✖ 这里的 Node.js 版本太旧：界面检查要用 Node.js 22 以上（现在没有内置的 WebSocket）");
+    process.exitCode = 1;
+    return;
+  }
   let opts;
   try {
     opts = parseArgs(process.argv.slice(2));

@@ -430,6 +430,11 @@ async function runSuite(opts, name) {
 }
 
 async function main() {
+  if (typeof WebSocket === "undefined") {
+    // 连 Chrome 用的 WebSocket 是 Node.js 22 才内置的；版本太旧时直接说清楚，别报一个看不懂的错
+    console.error("[ui-drag] 这里的 Node.js 版本太旧：需要 Node.js 22 以上（现在没有内置的 WebSocket）");
+    process.exit(1);
+  }
   const opts = parseArgs(process.argv.slice(2));
   let failed = 0;
   for (const suite of opts.suites) failed += await runSuite(opts, suite);

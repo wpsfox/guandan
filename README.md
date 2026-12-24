@@ -127,8 +127,13 @@ node tests/online.js              # 联机牌桌
 node tests/server.js              # Node 服务器（要一分多钟）
 node tests/net.js                 # 断线重连
 zsh scripts/test-embedded-server.sh   # macOS App 里的内置服务器（需要 swiftc）
-node scripts/ui-drag.mjs all      # 无头 Chrome 里用真实鼠标 / 触摸事件回归拖拽选牌
-node scripts/ui-shot.mjs          # 无头 Chrome 截图 + 报错检查
+```
+
+下面两个要在无头 Chrome 里跑，需要 **Node.js 22 以上**和 Chrome（可以用 `--chrome` 指定路径）：
+
+```sh
+node scripts/ui-drag.mjs all      # 用真实鼠标 / 触摸事件回归拖拽选牌
+node scripts/ui-shot.mjs          # 截图 + 报错检查
 ```
 
 ## 目录结构

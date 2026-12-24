@@ -19,7 +19,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          # 界面检查脚本用到 Node.js 22 才内置的 WebSocket
+          node-version: 22
       - name: 安装中文字体（截图用）
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends fonts-noto-cjk && sudo fc-cache -f
       - name: 规则引擎、拆牌、电脑对局、联机牌桌与服务器
