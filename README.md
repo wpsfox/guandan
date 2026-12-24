@@ -22,7 +22,7 @@
 
 | 版本 | 文件 | 适合谁 |
 |---|---|---|
-| macOS 客户端 | `掼蛋-macOS.zip` | Mac（Apple 芯片和 Intel 芯片都支持，需要 macOS 13 以上） |
+| macOS 客户端 | `Guandan-版本号-macOS.zip` | Mac（Apple 芯片和 Intel 芯片都支持，需要 macOS 13 以上） |
 | Windows 安装版 | `Guandan-Setup-版本号-windows-x64.exe` | Windows 10 / 11（64 位），双击安装，开始菜单里有「掼蛋」 |
 | Windows 免安装版 | `Guandan-版本号-windows-x64-portable.exe` | 不想安装，双击就能玩，可以放进 U 盘 |
 | 网页版 | `Guandan-版本号-web.zip` | 不想装客户端；解压后双击 `src/web/index.html` 就能单机玩，也可以开房间 |

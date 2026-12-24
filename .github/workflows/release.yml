@@ -27,10 +27,12 @@ jobs:
         run: |
           lipo -archs "dist/掼蛋.app/Contents/MacOS/Guandan"
           codesign --verify --deep --strict "dist/掼蛋.app"
+      - name: 统一成英文文件名（产物上传会把中文文件名丢掉）
+        run: cp "dist/掼蛋-macOS.zip" "dist/Guandan-${GITHUB_REF_NAME}-macOS.zip"
       - uses: actions/upload-artifact@v4
         with:
           name: macos
-          path: dist/掼蛋-macOS.zip
+          path: dist/Guandan-*-macOS.zip
           if-no-files-found: error
 
   windows:
