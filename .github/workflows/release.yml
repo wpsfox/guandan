@@ -13,8 +13,10 @@ permissions:
   contents: write
 
 jobs:
+  # 删除标签时也会触发一次（这时用的是默认分支上的这个文件），那种情况什么都不用做
   macos:
     name: macOS 客户端
+    if: github.event.deleted != true
     runs-on: macos-latest
     timeout-minutes: 20
     steps:
@@ -33,6 +35,7 @@ jobs:
 
   windows:
     name: Windows 客户端
+    if: github.event.deleted != true
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -43,7 +46,9 @@ jobs:
       - name: 安装依赖
         run: npm ci
       - name: 打包（安装版 + 免安装版）
-        run: npx electron-builder --win
+        # --publish never：打了 v 开头的标签时 electron-builder 会自己想往 GitHub Release 上发（需要令牌），
+        # 这里只要它打包，发布交给下面的 release 任务
+        run: npx electron-builder --win --publish never
         env:
           # 中国大陆的网络可以换成镜像；GitHub 的机器上不需要
           ELECTRON_MIRROR: ${{ vars.ELECTRON_MIRROR }}
@@ -63,6 +68,7 @@ jobs:
 
   web:
     name: 网页版
+    if: github.event.deleted != true
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
