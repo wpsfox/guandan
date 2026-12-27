@@ -205,4 +205,69 @@ for (const difficulty of ["easy", "standard", "challenge"]) {
   assert.equal(game.actionSeq, turn.seq + 1);
   assert.equal(act(a, play, "stale-operation").status, 409);
 }
+
+// 到了 A 以后：只有打自己的 A、头游、队友不是末游才算过 A。
+// 队友末游，或者这一局打的是对方的级别，都只算普通一局，下一局接着打 A。
+{
+  const atA = (activeTeam) => {
+    const game = new E.Game();
+    game.startMatch();
+    game.teamLevels = [14, 7];
+    game.activeTeam = activeTeam;
+    game.level = game.teamLevels[activeTeam];
+    return game;
+  };
+  const finish = (game, order) => {
+    game.phase = "playing";
+    game.finishOrder = [];
+    order.forEach((seat, i) => {
+      game.players[seat].finishPlace = i + 1;
+      game.players[seat].hand = [];
+      game.finishOrder.push(seat);
+    });
+    game.completeRound();
+    return game.roundResult;
+  };
+  const lastLog = (game) => game.log[game.log.length - 1].text;
+
+  // 打自己的 A，头游 + 三游：过 A，整场结束。
+  const won = atA(0);
+  assert.equal(finish(won, [0, 1, 2, 3]).passedA, true);
+  assert.equal(won.matchWinner, 0);
+  assert.equal(won.nextHand(), true);
+  assert.equal(won.phase, "matchEnd");
+  assert.equal(won.handNumber, 1);
+
+  // 打自己的 A，头游 + 末游：不过 A，级别不动，下一局接着打 A。
+  const partnerLast = atA(0);
+  const last = finish(partnerLast, [0, 1, 3, 2]);
+  assert.equal(last.playedOwnA, true);
+  assert.equal(last.passedA, false);
+  assert.deepEqual(partnerLast.teamLevels, [14, 7]);
+  assert.equal(lastLog(partnerLast), "本局结束：我方获胜，队友末游，打 A 未过");
+  assert.equal(partnerLast.nextHand(), true);
+  assert.equal(partnerLast.phase !== "matchEnd", true);
+  assert.equal(partnerLast.activeTeam, 0);
+  assert.equal(partnerLast.level, 14);
+
+  // 已经到 A，但这一局打的是对方的 7：即使双下也不过 A，级别停在 A，下一局轮到自己打 A。
+  const theirLevel = atA(1);
+  const away = finish(theirLevel, [0, 2, 3, 1]);
+  assert.equal(away.doubleDown, true);
+  assert.equal(away.playedOwnA, false);
+  assert.equal(away.passedA, false);
+  assert.deepEqual(away.teamLevelsAfter, [14, 7]);
+  assert.equal(lastLog(theirLevel), "本局结束：我方获胜，已到 A，下一局打自己的 A");
+  assert.equal(theirLevel.matchWon, false);
+  assert.equal(theirLevel.nextHand(), true);
+  assert.equal(theirLevel.phase !== "matchEnd", true);
+  assert.equal(theirLevel.activeTeam, 0);
+  assert.equal(theirLevel.level, 14);
+
+  // 上一局输在对方的级别上，这一局打自己的 A 赢下来：照样过 A。
+  const back = finish(theirLevel, [2, 0, 1, 3]);
+  assert.equal(back.playedOwnA, true);
+  assert.equal(back.passedA, true);
+  assert.equal(theirLevel.matchWinner, 0);
+}
 console.log("掼蛋近期回归：全部通过");

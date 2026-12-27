@@ -10,7 +10,10 @@
  * 默认冒烟流程（不带 --no-smoke）：
  *   打开页面 → 等首页就绪 → 拍 [1280x720, 1440x900, 390x844, 844x390] 四种尺寸的首页 →
  *   点“我已经会掼蛋” → 等 #screen-game 显示 → 等发牌动画结束（约 1.6s）→
- *   拍同样四种尺寸的牌桌。期间记录 console error / pageerror，有 JS 报错就非零退出。
+ *   拍同样四种尺寸的牌桌 → 摆出一局“已经是 A、这一局打对方的级别、赢了”的结算，
+ *   检查结算上有没有说清楚为什么整场没结束（没说清楚就非零退出），四种尺寸各拍一张 →
+ *   点“继续下一局”，检查下一局轮到我方打 A → 摆一局“打自己的 A 赢了”，检查整场结束 →
+ *   期间记录 console error / pageerror，有 JS 报错就非零退出。
  *
  * 用法示例：
  *   node scripts/ui-shot.mjs
@@ -1000,6 +1003,105 @@ async function runSmoke(ctx) {
     await setViewport(ctx, width, height);
     await captureScreenshot(ctx, `game-${width}x${height}`, "game");
   }
+
+  await checkLevelASettlement(ctx);
+}
+
+/* 到 A 以后的结算。用户实际遇到过的情况：已经是 A，这一局打的是对方的 7，结果赢了（双下）。
+   按规则整场不结束（要轮到自己打 A 才算），但结算上必须说清楚为什么，
+   不能像以前那样写一句“升 3 级”就让人点“继续下一局”。 */
+async function checkLevelASettlement(ctx) {
+  const { opts } = ctx;
+  if (!(await evaluateJson(ctx, "!!window.__gd && !!window.__gdDebug"))) {
+    ctx.warnings.push("没有 window.__gd 调试入口，跳过“到 A 的结算”检查（仅记录）");
+    return;
+  }
+  console.log("[smoke] 检查“到 A 以后没过 A”的结算说明…");
+  await setViewport(ctx, ctx.base.width, ctx.base.height);
+  await evaluate(
+    ctx,
+    `(() => {
+      const g = window.__gd, s = window.__gdState;
+      clearTimeout(s.aiTimer); clearTimeout(s.autoPassTimer); clearTimeout(s.resultTimer);
+      g.teamLevels = [14, 7]; g.activeTeam = 1; g.level = 7; g.phase = "playing"; g.finishOrder = [];
+      [0, 2, 3, 1].forEach((seat, i) => { g.players[seat].finishPlace = i + 1; g.players[seat].hand = []; g.finishOrder.push(seat); });
+      g.completeRound();
+      window.__gdDebug.refresh();
+    })()`
+  );
+  await waitForSelector(ctx, "#settlement-overlay:not([hidden])", opts.timeout);
+  await settle(ctx);
+  const read = () =>
+    evaluateJson(
+      ctx,
+      `(() => ({
+        title: document.querySelector("#result-title")?.textContent || "",
+        sub: document.querySelector("#result-sub")?.textContent || "",
+        gain: document.querySelector("#result-upgrade .up-gain")?.textContent || "",
+        tag0: document.querySelector("#level-tag-0")?.textContent || "",
+        overflow: (() => { const m = document.querySelector(".result-modal"); return m ? m.scrollHeight - m.clientHeight : 0; })(),
+      }))()`
+    );
+  let result = null;
+  for (const [width, height] of ctx.sizes) {
+    await setViewport(ctx, width, height);
+    await captureScreenshot(ctx, `settle-A-${width}x${height}`, "custom");
+    const at = await read();
+    if (!result) result = at;
+    const want = /不算打自己的 A/.test(at.sub) && /下一局我方打 A/.test(at.sub);
+    const got = `「${at.sub}」/「${at.gain}」`;
+    if (want && at.gain === "级别停在 A" && at.tag0 === "还没过 A") console.log(`  ✓ ${width}x${height}  ${got}`);
+    else {
+      console.log(`  ✗ ${width}x${height}  ${got} · 级别栏「${at.tag0}」`);
+      ctx.checkFailures.push(`到 A 的结算没说清楚（${width}x${height}）：${got} · 级别栏「${at.tag0}」`);
+    }
+    if (at.overflow > 2) ctx.warnings.push(`到 A 的结算在 ${width}x${height} 下超出 ${at.overflow}px（要滚动才看得全）`);
+  }
+  console.log(`  标题「${result.title}」`);
+
+  // 点“继续下一局”：下一局必须轮到我方打 A（打自己的 A 赢了才算过）。
+  await setViewport(ctx, ctx.base.width, ctx.base.height);
+  await clickSelector(ctx, "#result-continue-btn");
+  await waitForJs(ctx, "window.__gd.handNumber === 2", "进入下一局", opts.timeout);
+  const next = await evaluateJson(
+    ctx,
+    `({ level: window.__gd.level, activeTeam: window.__gd.activeTeam, tag0: document.querySelector("#level-tag-0")?.textContent || "" })`
+  );
+  if (next.level === 14 && next.activeTeam === 0 && next.tag0 === "本局打 A") {
+    console.log(`  ✓ 下一局：我方打 A（级别栏「${next.tag0}」）`);
+  } else {
+    console.log(`  ✗ 下一局：${JSON.stringify(next)}`);
+    ctx.checkFailures.push(`到 A 没过以后下一局应该轮到我方打 A：${JSON.stringify(next)}`);
+  }
+
+  // 轮到自己打 A 的那一局赢了（头游 + 三游）：整场必须结束。
+  console.log("[smoke] 检查打自己的 A 赢了以后整场结束…");
+  await evaluate(
+    ctx,
+    `(() => {
+      const g = window.__gd, s = window.__gdState;
+      clearTimeout(s.aiTimer); clearTimeout(s.autoPassTimer); clearTimeout(s.resultTimer);
+      document.querySelector("#settlement-overlay").hidden = true;
+      document.querySelector("#tribute-overlay").hidden = true;
+      g.roundResult = null; g.phase = "playing"; g.finishOrder = [];
+      [0, 1, 2, 3].forEach((seat, i) => { g.players[seat].finishPlace = i + 1; g.players[seat].hand = []; g.finishOrder.push(seat); });
+      g.completeRound();
+      window.__gdDebug.refresh();
+    })()`
+  );
+  await waitForSelector(ctx, "#match-overlay:not([hidden])", opts.timeout);
+  await settle(ctx);
+  const done = await evaluateJson(
+    ctx,
+    `({ title: document.querySelector("#match-title")?.textContent || "", phase: window.__gd.phase, matchWinner: window.__gd.matchWinner })`
+  );
+  await captureScreenshot(ctx, `match-win-${ctx.base.width}x${ctx.base.height}`, "custom");
+  if (done.title === "我方过 A！" && done.phase === "roundEnd" && done.matchWinner === 0) {
+    console.log(`  ✓ 整场结束：「${done.title}」`);
+  } else {
+    console.log(`  ✗ 整场没结束：${JSON.stringify(done)}`);
+    ctx.checkFailures.push(`打自己的 A 赢了以后整场应该结束：${JSON.stringify(done)}`);
+  }
 }
 
 /* ============================== 自定义截图 ============================== */
@@ -1110,6 +1212,7 @@ async function writeManifest(ctx, ok, fatal) {
     networkErrors: ctx.networkErrors,
     logErrors: ctx.logErrors,
     warnings: ctx.warnings,
+    checkFailures: ctx.checkFailures,
     fatal: fatal ? { message: fatal.message } : null,
     requests: ctx.requests,
   };
@@ -1167,6 +1270,10 @@ function printSummary(ctx, ok, fatal) {
     lines.push(`  - ${item.text.split("\n")[0]}${item.url ? `  ${item.url}` : ""}`);
   }
   if (networkErrors.length > 8) lines.push(`  …还有 ${networkErrors.length - 8} 条`);
+  if (ctx.checkFailures.length) {
+    lines.push(`界面检查没通过：${ctx.checkFailures.length}`);
+    for (const item of ctx.checkFailures) lines.push(`  - ${item}`);
+  }
   if (ctx.warnings.length) {
     lines.push(`提示：${ctx.warnings.length} 条`);
     for (const warning of ctx.warnings.slice(0, 8)) lines.push(`  - ${warning}`);
@@ -1268,6 +1375,7 @@ async function main() {
     networkErrors: [],
     logErrors: [],
     warnings: [],
+    checkFailures: [],
     verbose: opts.verbose,
   };
 
@@ -1294,7 +1402,7 @@ async function main() {
 
   const jsErrorCount = ctx.consoleErrors.length + ctx.pageErrors.length + ctx.evalErrors.length;
   const networkFailure = opts.strictNetwork ? ctx.networkErrors.length : 0;
-  const ok = !fatal && jsErrorCount === 0 && networkFailure === 0;
+  const ok = !fatal && jsErrorCount === 0 && networkFailure === 0 && ctx.checkFailures.length === 0;
 
   await writeManifest(ctx, ok, fatal);
   printSummary(ctx, ok, fatal);

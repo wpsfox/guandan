@@ -8,6 +8,7 @@
    7. 座位没了：告诉界面，不再问
    8. 服务器换了端口：到别的端口上找得到
    9. 离开房间：不再问
+  10. 在线版（https 的网页）里输入 http 的房间网址：把页面搬到房主的网页上
    运行：node tests/net.js */
 "use strict";
 const path = require("path");
@@ -374,6 +375,21 @@ async function main() {
     check(calls.length === count, "找到以后旧连接不再问了（界面会到新网址重新入座）");
   }
   sectionDone("服务器换了端口");
+
+  // 在线版（https 的网页）里输入 http 的房间网址：浏览器不让直接连，改成把页面搬到房主的网页上
+  {
+    const jump = new URL(NET.lanJump("https://wpsfox.github.io/guandan/", "http://192.168.1.8:5278", { name: "张三", avatar: 2 }));
+    check(jump.origin === "http://192.168.1.8:5278" && jump.pathname === "/", "搬到房间主机自己的网页上");
+    check(jump.searchParams.get("moved") === "lan" && jump.searchParams.get("name") === "张三" && jump.searchParams.get("avatar") === "2", "带着名字和头像，并标记 moved=lan");
+    const long = new URL(NET.lanJump("https://a.example/", "http://192.168.1.8:5278/", { name: "一二三四五六七八九十", avatar: 0 }));
+    check(long.searchParams.get("name") === "一二三四五六七八", "名字最多带 8 个字");
+    check(NET.lanJump("http://192.168.1.8:5278/", "http://192.168.1.8:5278", { name: "甲", avatar: 0 }) === null, "网页本来就是 http 的：不用搬");
+    check(NET.lanJump("file:///tmp/src/web/index.html", "http://192.168.1.8:5278", { name: "甲", avatar: 0 }) === null, "本地直接打开的网页：不用搬");
+    check(NET.lanJump("https://a.example/", "https://room.example.com", { name: "甲", avatar: 0 }) === null, "房间也是 https 的：不用搬");
+    check(NET.lanJump("https://a.example/", "不是网址", { name: "甲", avatar: 0 }) === null, "网址不对：不搬");
+    check(typeof NET.lanJump("https://a.example/", "http://192.168.1.8:5278") === "string", "没给名字也不会出错");
+  }
+  sectionDone("在线版转到房主的网页");
 
   Math.random = realRandom;
   console.log(failed ? `失败 ${failed} 项` : "全部通过");

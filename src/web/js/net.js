@@ -54,6 +54,30 @@
   }
 
   /**
+   * 网页是用 https 打开的、房间却是 http 的（比如放在网上的在线版里，输入家里的房间网址）：
+   * 浏览器不让 https 的网页去访问 http 的地址，直接连是连不上的。这时干脆把整个页面搬到房间主机
+   * 自己的网页上，带着名字和头像——那边的网页看到网址里的 moved=lan 会自动入座（见界面里的 autoEnterRoom）。
+   * 用不着搬的时候返回 null：网页本来就是 http 的、房间也是 https 的、网址不对。
+   * player: { name, avatar }
+   */
+  function lanJump(pageHref, base, player) {
+    try {
+      const page = new URL(pageHref);
+      const room = new URL(base);
+      if (page.protocol !== "https:" || room.protocol !== "http:") return null;
+      const target = new URL(room.origin);
+      const params = new URLSearchParams();
+      params.set("moved", "lan");
+      params.set("name", String((player && player.name) || "").slice(0, 8));
+      params.set("avatar", String(player && player.avatar != null ? player.avatar : 0));
+      target.search = params.toString();
+      return target.href;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  /**
    * 建一个连接。options: { onState(view), onStatus(connected), onLost(), onMoved(base) }
    * 用法：net.base = 网址 → net.join({ name, avatar }) → net.start()
    */
@@ -464,5 +488,5 @@
     return net;
   }
 
-  root.GDNet = { create, STORE_KEY, PORTS, HOLD_MS, WATCHDOG_MS, STATUS_DELAY };
+  root.GDNet = { create, lanJump, STORE_KEY, PORTS, HOLD_MS, WATCHDOG_MS, STATUS_DELAY };
 })(typeof window !== "undefined" ? window : globalThis);

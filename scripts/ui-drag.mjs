@@ -324,6 +324,17 @@ const INSTALL_TOOLS = `(() => {
       const y = below ? Math.round((r.top + below.getBoundingClientRect().top) / 2) : Math.round(r.top + r.height * 0.12);
       return { x, y };
     },
+    // 立体理牌里，这张牌露在外面的那一条现在有多高：压着它的那张（下面一层）的顶边，到自己顶边的距离。
+    // 最下面一层没有牌压着，返回整张牌的高度。
+    stripOf(id) {
+      const s = window.__gdState;
+      const cards = [...document.querySelectorAll('#big-hand .playing-card')];
+      const at = s.handStackPos.get(id);
+      const el = cards.find(c => c.dataset.id === id);
+      const below = cards.find(c => { const q = s.handStackPos.get(c.dataset.id); return q && q.column === at.column && q.layer === at.layer - 1; });
+      const top = el.getBoundingClientRect().top;
+      return below ? Math.round((below.getBoundingClientRect().top - top) * 10) / 10 : Math.round(el.getBoundingClientRect().height * 10) / 10;
+    },
     // 等手牌停稳：牌的位置连续 120ms 不变，而且牌上没有还在跑的过渡动画。
     // 换理牌方式、选中上浮都有动画；机器慢或者无头 Chrome 帧率低的时候（比如屏幕刷新率降下来，
     // rAF 可能只有每秒几帧），固定等一小会儿并不够，牌还没摆稳就去量位置会拖错牌。
@@ -419,6 +430,34 @@ async function runSuite(opts, name) {
         console.log(`      期望 松手前「${wantLive}」/ 松手后「${wantFinal}」`);
         console.log(`      实际 松手前「${live}」/ 松手后「${final}」`);
         console.log(`      轨迹 ${JSON.stringify(changes)}`);
+      }
+    }
+    // 点选检查：立体理牌里点中一张牌以后，它上面那一张露出来的边还得够点。
+    // 选中的牌会上浮；以前固定浮 14px，手机上一层只错开约 16px，上面那张就只剩两像素，点不中了。
+    {
+      const name = "立体 · 点中一张牌后，上面那一张还露着、还点得到";
+      await page.evaluate(`(() => {
+        const s = window.__gdState;
+        for (let i = 0; i < 3 && (s.settings.sortMode !== 'stack' || i === 0); i++) document.querySelector('#sort-btn').click();
+        clearTimeout(s.aiTimer); clearTimeout(s.autoPassTimer);
+        s.selected.clear(); s.hintIds.clear(); s.paused = false; s.autoPlaying = false;
+        window.__gdDebug.refresh();
+      })()`);
+      await page.evaluate("window.__t.settled()");
+      const layerGap = await page.evaluate("window.__t.stripOf('H11_0')"); // 没选的时候，中间那张 J 露出的高度就是每层的错开量
+      await page.drag(await page.evaluate("window.__t.point('S11_0')"), [], input, 1); // 点一下最下面那张 J
+      await page.evaluate("window.__t.settled()");
+      const leftGap = await page.evaluate("window.__t.stripOf('H11_0')"); // 它上面那张现在还露多少
+      await page.drag(await page.evaluate("window.__t.point('H11_0')"), [], input, 1); // 再点上面那张露出来的那一条
+      const picked = await page.evaluate("window.__t.sel()");
+      if (leftGap >= Math.max(5, layerGap * 0.45) && normalize(picked) === normalize("S11 H11")) {
+        passed++;
+        console.log(`  ✓ ${name}（每层错开 ${layerGap}px，点选后还露 ${leftGap}px）`);
+      } else {
+        failed++;
+        console.log(`  ✗ ${name}`);
+        console.log(`      期望 上面那张至少还露 ${Math.max(5, (layerGap * 0.45).toFixed(1))}px，两下点选后是「S11 H11」`);
+        console.log(`      实际 每层错开 ${layerGap}px，点选后还露 ${leftGap}px，两下点选后是「${picked}」`);
       }
     }
     const uniqueErrors = [...new Set(page.errors)];

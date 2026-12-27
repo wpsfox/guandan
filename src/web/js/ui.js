@@ -26,6 +26,7 @@
   const DIFFICULTY_NAMES = { easy: "休闲", standard: "标准", challenge: "挑战" };
   const TEAM_NAMES = ["南北队", "东西队"];
   const PLACE_NAMES = ["头游", "二游", "三游", "末游"];
+  const LEVEL_A = 14; // 级别到 A 就到顶了，打过 A 才赢整场
   const SEAT_BUBBLE = { 0: "south", 1: "east", 2: "north", 3: "west" };
   const SEAT_NAMES = ["南家", "东家", "北家", "西家"];
   const SETTINGS_KEY = "guandan.settings.v2";
@@ -57,7 +58,6 @@
   // 立体理牌的手牌大小档位：手牌区最多占窗口高度的多少（own），牌最多多高（maxCard）。
   // 手机横屏窗口矮，比例单独放宽一点。档位只影响立体理牌，智能/按点数照旧。
   const STACK_SIZE_MODES = ["compact", "normal", "large"];
-  const STACK_SIZE_LABELS = { compact: "紧凑", normal: "标准", large: "大" };
   const STACK_SIZE_CAPS = {
     compact: { own: 0.3, ownPhone: 0.38, maxCard: 130, maxCardPhone: 62 },
     normal: { own: 0.36, ownPhone: 0.46, maxCard: 160, maxCardPhone: 76 },
@@ -274,12 +274,9 @@
   const state = {
     screen: "home",
     game: null,
-    humanCount: 1,
     humanSeats: [0],
     avatars: [0, 1, 2, 3], // 四个座位用的头像（南家是自己选的，其余每场随机）
     difficulty: initialSettings.difficulty,
-    openHands: false,
-    party: false,
     beginner: false,
     selected: new Set(),
     hintIds: new Set(),
@@ -303,7 +300,6 @@
     autoPassTimer: null,
     autoPassToken: 0,
     paused: false,
-    aiPending: false,
     autoPlaying: false, // 单机托管：让电脑替自己打
     uiFocus: null,
     focusActive: false,
@@ -314,7 +310,6 @@
     tutorialQuizAnswer: null,
     tutorialSolved: {},
     tributeSelection: null,
-    tributeFocus: 0,
     tributeSort: "rank", // 还贡牌怎么排：rank = 按点数从小到大，smart = 智能拆牌
     tributeOrder: [], // 还贡牌当前从左到右的牌 id，键盘按这个顺序走
     tributeRecommend: null, // { card, reason }：最不拆牌、点数最小的还贡建议
@@ -326,7 +321,6 @@
     showToken: 0,
     dealToken: 0,
     dealVoiceUntil: 0,
-    lastHandNumber: 0,
     confirmAction: null,
     resumeInfo: null,
     historyOpenFrom: null,
@@ -383,13 +377,6 @@
     return info ? info.name : seatName(seat);
   }
 
-  function playerLabel(seat) {
-    if (!state.game) return seatName(seat);
-    const name = displayPlayerName(seat);
-    const base = seatName(seat);
-    return name === base ? base : `${name} · ${base}`;
-  }
-
   /** 以玩家（南家）为参照：你 / 下家 / 对家 / 上家。牌局记录里用来标关系。 */
   function seatRelation(seat) {
     if (seat == null || !state.game) return "";
@@ -407,10 +394,6 @@
 
   function placeLabel(place) {
     return PLACE_NAMES[place - 1] || `第 ${place} 名`;
-  }
-
-  function fmtSeatTeam(seat) {
-    return teamName(E.teamOfSeat(seat));
   }
 
   /* ============================ 声音 ============================ */
@@ -782,31 +765,6 @@
     return el;
   }
 
-  function createMiniCard(card, options = {}) {
-    const level = options.level ?? (state.game ? state.game.level : 2);
-    const wild = E.isWild(card, level);
-    const joker = E.isJoker(card);
-    const el = document.createElement("div");
-    let cls = "mini-card";
-    if (!joker && isRedCard(card)) cls += " red";
-    if (joker) cls += ` joker ${card.rank === 17 ? "big" : "small"}`;
-    if (options.className) cls += ` ${options.className}`;
-    el.className = cls;
-    if (options.title) el.title = options.title;
-    if (joker) {
-      el.innerHTML = `<span class="mini-art ${card.rank === 17 ? "big" : "small"}" aria-hidden="true"></span><b>${card.rank === 17 ? "大" : "小"}</b><i>王</i>`;
-    } else {
-      el.innerHTML = `<b>${escapeHTML(E.rankLabel(card.rank))}</b><i>${E.SUIT_MAP[card.suit]?.symbol || ""}</i>`;
-    }
-    if (wild) {
-      const badge = document.createElement("span");
-      badge.className = "mini-wild";
-      badge.textContent = "配";
-      el.appendChild(badge);
-    }
-    return el;
-  }
-
   function miniCardHTML(card, level) {
     const wild = E.isWild(card, level);
     const joker = E.isJoker(card);
@@ -896,10 +854,7 @@
   }
 
   function configureHumanSeats() {
-    state.humanCount = 1;
     state.humanSeats = [0];
-    state.party = false;
-    state.openHands = false;
   }
 
   /* ============================ 自动存档 / 续局 ============================ */
@@ -1024,15 +979,12 @@
     state.announcedFirst = game.finishOrder.length > 0;
     state.announcedDouble = !!game.roundResult?.doubleDown;
     state.humanSeats = (game.options.humanSeats || [0]).slice();
-    state.humanCount = state.humanSeats.length;
     state.beginner = !!game.options.beginnerHints;
     state.difficulty = DIFFICULTY_NAMES[game.options.difficulty] ? game.options.difficulty : state.difficulty;
     state.settings.difficulty = state.difficulty;
     state.selected.clear();
     state.hintIds.clear();
     state.paused = false;
-    state.aiPending = false;
-    state.lastHandNumber = game.handNumber;
     state.viewSeat = game.players[saved.ui?.viewSeat]?.isHuman ? saved.ui.viewSeat : state.humanSeats[0];
     state.flushIds = new Set(Array.isArray(saved.ui?.flushIds) ? saved.ui.flushIds : []);
     const seenTribute = saved.ui?.tributeSeen;
@@ -1125,13 +1077,11 @@
     state.hintIds.clear();
     state.flushIds.clear();
     state.focusIndex = 0;
-    state.aiPending = false;
     state.paused = false;
     state.actionEcho = null;
     state.game = new E.Game({
       humanSeats: state.humanSeats.slice(),
       difficulty: state.difficulty,
-      openHands: state.openHands,
       beginnerHints: state.beginner,
       rng: Math.random,
     });
@@ -1142,7 +1092,6 @@
     window.__gd = state.game;
     window.__gdState = state;
     applySortToHumanHand();
-    state.lastHandNumber = state.game.handNumber;
     const firstHuman = state.humanSeats.includes(state.game.turn) ? state.game.turn : state.humanSeats[0];
     state.viewSeat = firstHuman;
     state.lastHumanSeat = firstHuman;
@@ -1426,7 +1375,6 @@
     syncSeats();
     syncOwnHand();
     syncActions();
-    renderPeekHands();
     requestAnimationFrame(layoutHand);
   }
 
@@ -1463,7 +1411,15 @@
       const value = wrap.querySelector(".team-copy b");
       if (value) value.textContent = levelText(game.teamLevels[team]);
       const tag = $(`#level-tag-${team}`);
-      if (tag) tag.textContent = game.activeTeam === team ? `本局打 ${levelText(game.level)}` : "";
+      if (tag) {
+        // 没轮到打牌、但已经到 A 的那一队也标一下，免得以为赢了就该结束。
+        tag.textContent =
+          game.activeTeam === team
+            ? `本局打 ${levelText(game.level)}`
+            : game.teamLevels[team] === LEVEL_A
+              ? "还没过 A"
+              : "";
+      }
     }
     syncAutoButton();
   }
@@ -1593,44 +1549,6 @@
   function syncSeats() {
     for (let seat = 0; seat < 4; seat++) syncSeat(seat);
     syncTurnClock();
-  }
-
-  function renderPeekHands() {
-    const game = state.game;
-    const map = {
-      2: { id: "peek-north", rows: 2, perRow: 14 },
-      3: { id: "peek-west", rows: 3, perRow: 14 },
-      1: { id: "peek-east", rows: 3, perRow: 14 },
-      0: { id: "peek-south", rows: 2, perRow: 14 },
-    };
-    for (let seat = 0; seat < 4; seat++) {
-      const config = map[seat];
-      const host = config ? $(`#${config.id}`) : null;
-      if (!host) continue;
-      host.innerHTML = "";
-      const player = game.players[seat];
-      const show =
-        state.openHands &&
-        state.viewSeat !== seat &&
-        player.hand.length > 0 &&
-        (game.phase === "playing" || game.phase === "roundEnd" || game.phase === "tribute");
-      host.classList.toggle("has-cards", show);
-      if (!show) continue;
-      const label = document.createElement("div");
-      label.className = "peek-label";
-      label.textContent = `${displayPlayerName(seat)} · 明牌`;
-      host.appendChild(label);
-      const total = player.hand.length;
-      const rowCount = Math.min(config.rows, Math.max(1, Math.ceil(total / config.perRow)));
-      const perRow = Math.ceil(total / rowCount);
-      for (let r = 0; r < rowCount; r++) {
-        const row = document.createElement("div");
-        row.className = "peek-row";
-        const slice = player.hand.slice(r * perRow, (r + 1) * perRow);
-        for (const card of slice) row.appendChild(createMiniCard(card));
-        host.appendChild(row);
-      }
-    }
   }
 
   /* ---------- 桌面：中央是当前这一手，被压过的退回各家牌槽 ---------- */
@@ -1967,7 +1885,7 @@
     const btnH = (actions && actions.offsetHeight) || 50;
     const padBottom = ownArea ? parseFloat(getComputedStyle(ownArea).paddingBottom) || 12 : 12;
     const phone = window.innerHeight <= 520 && window.innerWidth <= 1000;
-    // 立体模式里选中的牌只上浮 14px，不用按普通模式留 34px 的浮动空间
+    // 立体模式里选中的牌最多上浮 14px，不用按普通模式留 34px 的浮动空间
     const liftReserve = phone ? 12 : 14;
     const extraH = btnH + padBottom + liftReserve;
     const ratio = 0.28; // 每高一层往上错开牌高的 28%：刚好露出点数和花色
@@ -2045,6 +1963,10 @@
     cardH = cards[0].offsetHeight || cardH;
     cardW = cards[0].offsetWidth || cardW;
     const offset = Math.max(10, Math.round(cardH * ratio));
+    // 选中的牌往上浮多少：每层错开量的四成左右，最多 14px、最少 5px。
+    // 浮得太多会把上面那一张露出来的边盖住——手机上一层只错开十几像素，那一张就点不中了。
+    const lift = Math.max(5, Math.min(14, Math.round(offset * 0.42)));
+    host.style.setProperty("--stack-lift", `${lift}px`);
     const maxStep = Math.round(cardW * 0.62);
     const minStep = Math.round(cardW * minStepRatio);
     let step = maxStep;
@@ -2634,11 +2556,6 @@
     const seat = game.turn;
     if (seat == null || !game.players[seat]) return;
     if (game.players[seat].isHuman && !state.autoPlaying) return;
-    if (state.paused) {
-      state.aiPending = true;
-      return;
-    }
-    state.aiPending = false;
     const decision = AI.chooseTurn(game, seat, state.difficulty);
     const token = ++state.aiToken;
     const speedScale = state.settings.speed === "fast" ? 0.45 : state.settings.speed === "slow" ? 1.65 : 1;
@@ -2651,10 +2568,7 @@
       const g = state.game;
       if (!g || g !== game || state.screen !== "game") return;
       if (g.phase !== "playing" || g.turn !== seat) return;
-      if (state.paused) {
-        state.aiPending = true;
-        return;
-      }
+      if (state.paused) return;
       applyAIMove(seat, decision);
     }, delay);
   }
@@ -2791,7 +2705,6 @@
     if (!overlay) return;
     overlay.hidden = false;
     state.tributeSelection = null;
-    state.tributeFocus = 0;
     const recipient = pending.recipient;
     const payer = pending.payer;
     const title = $("#tribute-title");
@@ -3246,7 +3159,11 @@
     const winner = result.winnerTeam;
     if (title) title.textContent = `${teamName(winner)}拿下本局`;
     if (sub) {
-      sub.textContent = `第 ${result.handNumber} 局 · 打 ${levelText(result.level)} · 只有头游队升级`;
+      const note = settlementNote(result);
+      // 到了 A 以后那句话最要紧，加粗一点，别让人点完“继续”还不知道为什么没结束。
+      sub.innerHTML = `第 ${result.handNumber} 局 · 打 ${levelText(result.level)} · ${
+        atLevelA(result) ? `<strong>${escapeHTML(note)}</strong>` : escapeHTML(note)
+      }`;
     }
     if (ranks) {
       ranks.innerHTML = "";
@@ -3268,9 +3185,10 @@
       const before = result.teamLevelsBefore[winner];
       const after = result.teamLevelsAfter[winner];
       let gainText = `升 ${result.upgradeBy} 级`;
-      if (result.playedOwnA) gainText = result.passedA ? "过 A" : "打 A 未过";
+      if (result.passedA) gainText = "过 A";
+      else if (result.winnerLevelBefore === LEVEL_A) gainText = result.playedOwnA ? "打 A 未过" : "级别停在 A";
       upgrade.innerHTML = `
-        <span class="up-label">${escapeHTML(teamName(winner))}升级</span>
+        <span class="up-label">${escapeHTML(teamName(winner))}${atLevelA(result) ? "级别" : "升级"}</span>
         <span class="up-levels"><span>${escapeHTML(levelText(before))}</span><span class="up-arrow">→</span><span>${escapeHTML(
         levelText(after)
       )}</span></span>
@@ -3289,6 +3207,25 @@
         if (!overlay.hidden && game.phase === "roundEnd") continueAfterResult();
       }, 3200);
     }
+  }
+
+  // 这一局跟 A 有关：赢了就是过 A，或者赢家本来就在 A。
+  function atLevelA(result) {
+    return result.passedA || result.winnerLevelBefore === LEVEL_A;
+  }
+
+  // 结算下面那一行：到了 A 以后，要说清楚整场为什么结束、为什么还没结束。
+  function settlementNote(result) {
+    const winner = teamName(result.winnerTeam);
+    if (result.passedA) return `${winner}打自己的 A，头游且队友不是末游——过 A，整场结束`;
+    if (result.playedOwnA) return `${winner}拿到头游，但队友是末游，这一局不能过 A；下一局接着打 A`;
+    if (result.winnerLevelBefore === LEVEL_A) {
+      const other = teamName(1 - result.winnerTeam);
+      return `${winner}已经到 A，但这一局打的是${other}的 ${levelText(
+        result.level
+      )}，不算打自己的 A；下一局${winner}打 A`;
+    }
+    return "只有头游队升级";
   }
 
   function continueAfterResult() {
@@ -3392,7 +3329,6 @@
     clearTimeout(state.autoPassTimer);
     state.autoPassToken++;
     state.aiToken++;
-    state.aiPending = false;
     state.autoPlaying = false;
     if (state.game && !wasOnline) saveGame();
     state.paused = false;
@@ -3403,7 +3339,7 @@
     closeTutorial(true);
   }
 
-  /* ============================ 菜单 / 明牌 / 帮助 ============================ */
+  /* ============================ 菜单 / 帮助 ============================ */
 
   function openMenu() {
     if (!state.game) return;
@@ -3492,59 +3428,6 @@
 
   function closeMenu() {
     const overlay = $("#menu-overlay");
-    if (overlay) overlay.hidden = true;
-    syncPauseAfterOverlayClose();
-    applyUiFocus();
-  }
-
-  function openOpenHands() {
-    if (!state.openHands || !state.game) {
-      toast("单人模式手牌保密");
-      return;
-    }
-    const menu = $("#menu-overlay");
-    if (menu) menu.hidden = true;
-    state.paused = true;
-    const overlay = $("#openhands-overlay");
-    if (!overlay) return;
-    overlay.hidden = false;
-    renderOpenHands();
-    applyUiFocus();
-  }
-
-  function renderOpenHands() {
-    const game = state.game;
-    const host = $("#openhands-grid");
-    if (!game || !host) return;
-    host.innerHTML = "";
-    [0, 2, 1, 3].forEach((seat) => {
-      const player = game.players[seat];
-      const panel = document.createElement("div");
-      panel.className = `openhand-panel${game.turn === seat ? " is-active" : ""}`;
-      const metaText = player.finishPlace
-        ? placeLabel(player.finishPlace)
-        : `${player.hand.length} 张 · ${teamName(player.team)}`;
-      panel.innerHTML = `
-        <div class="openhand-head">
-          <div class="avatar${player.isHuman ? " human" : ""}">${escapeHTML(seatName(seat).slice(0, 1))}</div>
-          <b>${escapeHTML(playerLabel(seat))}</b>
-          <span class="openhand-meta">${escapeHTML(metaText)}</span>
-        </div>
-      `;
-      const cards = document.createElement("div");
-      cards.className = "openhand-cards";
-      if (player.hand.length) {
-        for (const card of player.hand) cards.appendChild(createMiniCard(card));
-      } else {
-        cards.innerHTML = '<span class="openhand-meta">已出完</span>';
-      }
-      panel.appendChild(cards);
-      host.appendChild(panel);
-    });
-  }
-
-  function closeOpenHands() {
-    const overlay = $("#openhands-overlay");
     if (overlay) overlay.hidden = true;
     syncPauseAfterOverlayClose();
     applyUiFocus();
@@ -4118,7 +4001,6 @@
     const blocking = [
       "rules-overlay",
       "menu-overlay",
-      "openhands-overlay",
       "help-overlay",
       "tribute-overlay",
       "settlement-overlay",
@@ -4151,7 +4033,6 @@
       "settlement-overlay",
       "match-overlay",
       "menu-overlay",
-      "openhands-overlay",
       "help-overlay",
       "settings-overlay",
       "history-overlay",
@@ -4265,7 +4146,8 @@
           <li>头游 + 三游：升 2 级</li>
           <li>头游 + 末游：升 1 级</li>
         </ul>
-        <p>打自己的 A 时，必须拿到头游，并且<strong>队友不是末游</strong>，才算过 A。若队友是末游，则这一局不能过 A，继续打 A。</p>
+        <p>级别升到 A 以后，要<strong>轮到自己打 A</strong>：那一局拿到头游，并且<strong>队友不是末游</strong>，才算过 A。</p>
+        <p>这一局打的是对方的级别时，即使赢了也不过 A，级别停在 A，等下一局轮到自己打 A；打自己的 A 但队友是末游，也不过 A，继续打 A。</p>
         <p>过 A 成功后整场结束；另一队即使级别更高，也要轮到自己打 A 并满足条件才能过关。</p>
       `,
     },
@@ -4848,7 +4730,6 @@
     if (isOverlayOpen("settlement-overlay")) return $("#settlement-overlay");
     if (isOverlayOpen("tribute-overlay")) return $("#tribute-overlay");
     if (isOverlayOpen("help-overlay")) return $("#help-overlay");
-    if (isOverlayOpen("openhands-overlay")) return $("#openhands-overlay");
     if (isOverlayOpen("rules-overlay")) return $("#rules-overlay");
     if (isOverlayOpen("menu-overlay")) return $("#menu-overlay");
     return $(`#screen-${state.screen}`);
@@ -4874,7 +4755,6 @@
     if (scope.id === "screen-home") return byId("start-known-btn") || focusablesIn(scope)[0];
     if (scope.id === "menu-overlay") return byId("menu-resume-btn");
     if (scope.id === "rules-overlay") return byId("rules-got-it");
-    if (scope.id === "openhands-overlay") return byId("openhands-close-btn");
     if (scope.id === "help-overlay") return byId("help-close-btn");
     if (scope.id === "settlement-overlay") return byId("result-continue-btn");
     if (scope.id === "match-overlay") return byId("match-again-btn");
@@ -5145,10 +5025,6 @@
     }
     if (isOverlayOpen("rules-overlay")) {
       if (key === "Escape" || key === "r") closeRules();
-      return;
-    }
-    if (isOverlayOpen("openhands-overlay")) {
-      if (key === "Escape" || key === "m") closeOpenHands();
       return;
     }
     if (isOverlayOpen("help-overlay")) {
@@ -5755,10 +5631,6 @@
       Sound.select();
     });
 
-    $("#openhands-close-btn")?.addEventListener("click", closeOpenHands);
-    $("#openhands-overlay")?.addEventListener("click", (event) => {
-      if (event.target === $("#openhands-overlay")) closeOpenHands();
-    });
     $("#help-close-btn")?.addEventListener("click", closeHelp);
     $("#help-overlay")?.addEventListener("click", (event) => {
       if (event.target === $("#help-overlay")) closeHelp();
@@ -6087,6 +5959,15 @@
     try {
       window.localStorage.setItem("guandan.online.url", origin);
     } catch (e) {}
+    // 网页是 https 打开的、房间是 http 的：浏览器不让我们直接连。把页面搬到房主的网页上，带着名字和头像，
+    // 那边的网页会自动入座（见 autoEnterRoom）。
+    const jump = NET.lanJump
+      ? NET.lanJump(window.location.href, origin, { name: state.settings.onlineName, avatar: avatarIndexOf(state.settings.avatar) })
+      : null;
+    if (jump) {
+      window.location.replace(jump);
+      return;
+    }
     $("#join-overlay").hidden = true;
     syncPauseAfterOverlayClose();
     startOnline(origin);
@@ -6113,6 +5994,12 @@
     const room = knownRoom || (await net.room());
     if (Online.net !== net) return; // 中途换房间了
     if (!room) {
+      // 这个网页不是房间主机发出来的（比如放在网上的在线版）：让人直接输入主机的网址
+      if (base === window.location.origin && /^https?:$/.test(window.location.protocol) && !Online.server) {
+        $("#lobby-sub").textContent = "输入主机的网址就能进房间";
+        openJoinDialog();
+        return;
+      }
       $("#lobby-sub").textContent = "连不上房间";
       toast("连不上这个房间：请确认网址没错、主机的掼蛋开着", true);
       return;
@@ -6523,14 +6410,11 @@
       clearTimeout(state.autoPassTimer);
       state.autoPassToken++;
       state.aiToken++;
-      state.aiPending = false;
       state.humanSeats = [0];
-      state.humanCount = 1;
       state.viewSeat = 0;
       state.lastHumanSeat = 0;
       state.beginner = false;
-      state.openHands = false;
-      state.game = null;
+        state.game = null;
       Online.inGame = true;
       Online.lastSeq = 0;
       showScreen("game");
@@ -6567,7 +6451,6 @@
     Object.defineProperty(game, "__match", { value: matchId, enumerable: false });
     state.game = game;
     window.__gd = game;
-    state.lastHandNumber = game.handNumber;
     if (view.players) {
       view.players.forEach((info, seat) => {
         state.avatars[seat] = avatarIndexOf(info.avatar);
@@ -6781,12 +6664,14 @@
     Online.joinAvatar = avatarIndexOf(state.settings.avatar);
   }
 
+  // 调试与自动化入口：界面检查脚本（scripts/ui-*.mjs）和桌面版自检在用，不影响正常游玩
   window.__gdDebug = {
     refresh() {
       if (!state.game) return false;
       showScreen("game");
       renderGame();
       if (state.game.phase === "tribute") showTribute();
+      if (state.game.phase === "roundEnd") queueRoundResult();
       return true;
     },
     forceHumanTribute() {
@@ -6804,20 +6689,8 @@
       this.refresh();
       return !!(game.tribute && game.tribute.pendingReturn);
     },
-    say(key, set) {
-      return Voice.play(key, set);
-    },
-    hint() {
-      return state.game ? HINT.advise(state.game, state.viewSeat) : null;
-    },
-    // 联机（自动化测试用）
+    // 联机（桌面版自检在用）
     online: {
-      join(base, name, avatar) {
-        state.settings.onlineName = name;
-        Online.joinAvatar = avatarIndexOf(avatar == null ? 0 : avatar);
-        $("#join-overlay").hidden = true;
-        return startOnline(base).then(() => lobbyJoin());
-      },
       status() {
         return {
           inGame: Online.inGame,
@@ -6839,83 +6712,6 @@
       act(action) {
         return onlineAct(action);
       },
-      // 结算画面上“继续”按钮此刻的样子
-      readyButton() {
-        const button = $("#result-continue-btn");
-        return button ? { text: button.textContent, disabled: button.disabled } : null;
-      },
-      // 模拟手机锁屏、回到前台（和页面收到 visibilitychange 时做的事完全一样；自动化测试用）
-      hide() {
-        if (Online.inGame && Online.net) Online.net.away();
-        return true;
-      },
-      show() {
-        if (Online.net) Online.net.kick("页面回到前台");
-        keepScreenOn();
-        return true;
-      },
-      // 模拟断网（不再收发）和回到前台
-      pause() {
-        if (!Online.net) return false;
-        Online.net.stop();
-        return true;
-      },
-      resume() {
-        if (!Online.net) return false;
-        Online.net.start();
-        Online.net.refresh();
-        return true;
-      },
-    },
-    // 只看结算、整场结束的画面（自动化测试用）：要先打完一局
-    forceSettlement() {
-      if (!state.game) return false;
-      showSettlement();
-      return true;
-    },
-    forceMatchEnd() {
-      if (!state.game) return false;
-      showMatch();
-      return true;
-    },
-    voiceStatus() {
-      return {
-        playing: Voice.active?.src ?? null,
-        pending: Voice.priority.slice(),
-        missing: Array.from(Voice.missing),
-      };
-    },
-    // 强制进入进贡局面（自动化测试用）。finishOrder 是上一局的名次，例如 [0, 1, 2, 3]。
-    forceTribute(finishOrder = [0, 1, 2, 3]) {
-      if (!state.game) return false;
-      const game = state.game;
-      game.teamLevels = [2, 2];
-      game.teamLevelsBefore = [2, 2];
-      game.activeTeam = 0;
-      game.level = 2;
-      game.handNumber = Math.max(2, game.handNumber + 1);
-      game.finishOrder = [];
-      game.players.forEach((p) => {
-        p.finishPlace = null;
-        p.finishOrder = null;
-      });
-      game.pendingPreviousResult = {
-        finishOrder: finishOrder.slice(),
-        partnerPlace: finishOrder.indexOf((finishOrder[0] + 2) % 4) + 1,
-      };
-      state.tributeSeen = null;
-      state.paused = false;
-      game.dealAndBegin();
-      state.selected.clear();
-      state.hintIds.clear();
-      state.viewSeat = state.humanSeats[0];
-      applySortToHumanHand();
-      showScreen("game");
-      renderGame();
-      dealAnimation();
-      Sound.deal();
-      beginHand();
-      return !!(game.tribute && (game.tribute.anti || game.tribute.entries.length));
     },
   };
 
@@ -6989,8 +6785,11 @@
     let moved = null;
     try {
       const params = new URLSearchParams(window.location.search);
-      if (params.get("moved") === "1") {
+      // moved=lan：从在线版那边转过来的（见 net.js 的 lanJump），下面提示的话不一样
+      const kind = params.get("moved");
+      if (kind === "1" || kind === "lan") {
         moved = {
+          kind,
           name: (params.get("name") || "").slice(0, 8),
           avatar: avatarIndexOf(Number(params.get("avatar"))),
         };
@@ -7007,7 +6806,7 @@
     Online.joinAvatar = moved.avatar;
     await startOnline(window.location.origin, room);
     if (!Online.net) return;
-    toast("服务器换了端口，已经自动找回来");
+    toast(moved.kind === "lan" ? "已经转到房主的网页，正在入座" : "服务器换了端口，已经自动找回来");
     lobbyJoin();
   }
 

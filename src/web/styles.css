@@ -530,7 +530,6 @@ input, textarea { font: inherit; }
 }
 
 .art-card span.gold { color: var(--gold-700); font-family: var(--font-display); }
-.art-card b[style], .art-card .joker-title { }
 
 .art-card-1 { transform: translate(-112%, -54%) rotate(-24deg); }
 .art-card-2 { transform: translate(-84%, -59%) rotate(-13deg); }
@@ -600,15 +599,6 @@ input, textarea { font: inherit; }
   letter-spacing: 0.2em;
   color: var(--muted);
   margin-bottom: 10px;
-}
-
-.auto-pill {
-  padding: 2px 7px;
-  border-radius: 999px;
-  color: var(--gold-400);
-  border: 1px solid rgba(216, 181, 109, 0.28);
-  font-size: 8px;
-  letter-spacing: 0.12em;
 }
 
 .solo-mode-pill {
@@ -948,7 +938,7 @@ input, textarea { font: inherit; }
 .mini-card i { display: block; font-style: normal; font-size: 11px; margin-top: 1px; }
 .mini-card.red { color: var(--red-suit); }
 .mini-card.joker { background: linear-gradient(155deg, #fffdf7, #f0e6d1); color: var(--black-suit); border-color: rgba(216, 181, 109, 0.45); }
-/* 小牌里的大小王也给个牌面，别只剩两个字（手机上出过的牌、剩牌、明牌都会用到小牌） */
+/* 小牌里的大小王也给个牌面，别只剩两个字（手机上出过的牌、剩牌、规则说明都会用到小牌） */
 .mini-card .mini-art {
   position: absolute;
   inset: 0;
@@ -1413,48 +1403,6 @@ input, textarea { font: inherit; }
 .seat-west .pass-bubble, .seat-east .pass-bubble { top: calc(100% + 8px); left: 50%; translate: -50% 0; }
 .seat-south .pass-bubble { left: calc(100% + 8px); top: 50%; bottom: auto; translate: 0 -50%; transform-origin: 0 50%; }
 
-/* 明牌区 */
-.peek-hand {
-  position: absolute;
-  z-index: 14;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  pointer-events: none;
-  opacity: 0;
-  transform: translateY(4px);
-  transition: opacity 0.35s, transform 0.35s;
-}
-
-.peek-hand.has-cards { opacity: 1; transform: translateY(0); }
-
-.peek-hand .peek-row { display: flex; justify-content: center; }
-
-.peek-hand .mini-card { margin-left: -28px; }
-.peek-hand .mini-card:first-child { margin-left: 0; }
-
-.peek-north { top: 78px; left: 50%; transform: translateX(-50%) translateY(4px); width: min(60vw, 760px); }
-.peek-north.has-cards { transform: translateX(-50%) translateY(0); }
-.peek-north .mini-card { margin-left: -18px; }
-.peek-north .peek-row { gap: 0; }
-
-.peek-west { left: 18px; top: auto; bottom: calc(65% + 18px); transform: translateY(4px); width: 236px; }
-.peek-east { right: 18px; top: auto; bottom: calc(65% + 18px); transform: translateY(4px); width: 236px; }
-.peek-west.has-cards, .peek-east.has-cards { transform: translateY(0); }
-
-.peek-west .peek-row, .peek-east .peek-row { justify-content: center; }
-
-.peek-label {
-  position: absolute;
-  top: -16px;
-  left: 50%;
-  transform: translateX(-50%);
-  font-size: 7px;
-  letter-spacing: 0.16em;
-  color: rgba(216, 181, 109, 0.42);
-  white-space: nowrap;
-}
-
 /* 中央：当前这一手 */
 .trick-zone {
   position: absolute;
@@ -1807,8 +1755,6 @@ input, textarea { font: inherit; }
 .rule-cards .mini-card:first-child { margin-left: 0; }
 .rule-example { display: flex; align-items: center; gap: 10px; margin: 10px 0; }
 .rule-example-label { flex: 0 0 60px; font-size: 9px; color: rgba(216, 181, 109, 0.7); letter-spacing: 0.08em; }
-.rule-example-cards { display: flex; gap: -4px; }
-.rule-badge { display: inline-block; padding: 2px 7px; border: 1px solid rgba(216, 181, 109, 0.24); border-radius: 4px; font-size: 9px; color: var(--gold-300); letter-spacing: 0.06em; }
 .rule-callout {
   margin: 10px 0 12px;
   padding: 12px 14px;
@@ -1875,7 +1821,6 @@ input, textarea { font: inherit; }
 .tutorial-demo .demo-scale { display: flex; align-items: center; justify-content: center; gap: 10px; flex-wrap: wrap; }
 .tutorial-demo .demo-scale .scale-item { display: flex; flex-direction: column; align-items: center; gap: 7px; color: var(--muted); font-size: 9px; letter-spacing: 0.06em; }
 .tutorial-demo .demo-scale .scale-item b { color: var(--gold-300); font-size: 10px; }
-.tutorial-demo .demo-scale .scale-arrow { color: rgba(216, 181, 109, 0.4); font-size: 12px; }
 .tutorial-demo .demo-quiz { display: flex; flex-direction: column; gap: 10px; width: min(390px, 90%); }
 .tutorial-demo .quiz-option { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 13px 16px; border: 1px solid rgba(216, 181, 109, 0.18); border-radius: 9px; background: rgba(3, 25, 18, 0.55); color: var(--muted-strong); font-size: 12px; letter-spacing: 0.04em; text-align: left; transition: 0.22s; }
 .tutorial-demo .quiz-option:hover { border-color: rgba(216, 181, 109, 0.46); background: rgba(216, 181, 109, 0.07); }
@@ -1898,8 +1843,6 @@ input, textarea { font: inherit; }
 .demo-seat.s-south small { white-space: nowrap; }
 .demo-seat.s-west { left: 0; top: 50%; transform: translateY(-50%); }
 .demo-seat.s-east { right: 0; top: 50%; transform: translateY(-50%); }
-.demo-seat .team-line { position: absolute; left: 50%; top: 50%; width: 28%; height: 1px; background: linear-gradient(90deg, rgba(216, 181, 109, 0.2), transparent); transform-origin: left; }
-.demo-seat .demo-badge { margin-left: auto; font-size: 7px; letter-spacing: 0.1em; padding: 2px 4px; border: 1px solid rgba(216, 181, 109, 0.26); border-radius: 3px; color: var(--gold-300); }
 
 .tutorial-nav { display: flex; gap: 8px; }
 .tutorial-foot { flex: 0 0 82px; display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 0 clamp(22px, 4vw, 58px); border-top: 1px solid rgba(216, 181, 109, 0.12); }
@@ -1953,6 +1896,8 @@ input, textarea { font: inherit; }
 .result-crest { width: 52px; height: 52px; margin: 0 auto 14px; display: grid; place-items: center; border: 1px solid rgba(216, 181, 109, 0.38); border-radius: 50%; color: var(--gold-300); font-size: 22px; background: radial-gradient(circle, rgba(216, 181, 109, 0.13), transparent 70%); }
 .result-modal .eyebrow { justify-content: center; }
 .result-modal h2 { text-align: center; }
+/* 到了 A 以后的那句说明（为什么整场结束、为什么还没结束）要看得见 */
+.result-modal .modal-sub strong { color: var(--ivory); font-weight: 600; }
 .result-sub { text-align: center; }
 .result-ranks { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 24px 0 20px; }
 .result-rank { position: relative; display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 15px 6px 12px; border: 1px solid rgba(216, 181, 109, 0.13); border-radius: 10px; background: rgba(3, 25, 18, 0.36); }
@@ -1999,26 +1944,6 @@ input, textarea { font: inherit; }
 .menu-net-log { margin-top: 6px; text-align: center; font-size: 10px; color: var(--muted); }
 .menu-net-log summary { cursor: pointer; }
 .menu-net-log pre { margin: 8px 0 0; max-height: 110px; overflow: auto; text-align: left; white-space: pre-wrap; word-break: break-all; font-size: 10px; line-height: 1.6; color: var(--muted-strong); }
-
-/* 四家明牌 */
-.openhands-overlay { padding: 0; background: rgba(1, 12, 8, 0.84); }
-.openhands-shell { width: 100%; height: 100%; display: flex; flex-direction: column; padding: 24px clamp(22px, 4vw, 54px) 18px; background: radial-gradient(ellipse 60% 50% at 50% 40%, rgba(14, 82, 62, 0.36), transparent 66%); }
-.openhands-head { flex: 0 0 auto; display: flex; align-items: flex-start; justify-content: space-between; }
-.openhands-head h2 { margin: 9px 0 0; font-family: var(--font-display); font-size: 28px; letter-spacing: 0.12em; }
-.openhands-grid { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; gap: 14px; margin-top: 16px; }
-.openhand-panel { position: relative; min-height: 0; padding: 14px 16px 13px; border: 1px solid rgba(216, 181, 109, 0.16); border-radius: 13px; background: rgba(4, 31, 23, 0.7); display: flex; flex-direction: column; overflow: hidden; }
-.openhand-panel.is-active { border-color: rgba(232, 205, 142, 0.48); box-shadow: 0 0 28px rgba(216, 181, 109, 0.08); }
-.openhand-head { display: flex; align-items: center; gap: 9px; margin-bottom: 8px; }
-.openhand-head .avatar { width: 31px; height: 31px; font-size: 13px; }
-.openhand-head b { font-size: 12px; letter-spacing: 0.06em; }
-.openhand-head .openhand-meta { margin-left: auto; font-size: 9px; color: var(--muted); letter-spacing: 0.06em; }
-.openhand-cards { flex: 1 1 auto; display: grid; grid-template-columns: repeat(9, clamp(32px, 4vw, 58px)); align-content: center; justify-content: center; gap: clamp(4px, 0.4vw, 7px); overflow: auto; padding: 6px 2px; scrollbar-width: thin; scrollbar-color: rgba(216, 181, 109, 0.25) transparent; }
-.openhand-cards .mini-card { width: 100%; height: auto; aspect-ratio: 58 / 82; --mini-w: 58px; --mini-h: 82px; margin: 0; cursor: default; padding: 5px 0 0 6px; border-radius: 7px; }
-.openhand-cards .mini-card b { font-size: clamp(13px, 1.4vw, 20px); }
-.openhand-cards .mini-card i { font-size: clamp(8px, 0.85vw, 12px); }
-.openhand-cards .mini-card .mini-wild { width: clamp(8px, 0.85vw, 12px); height: clamp(8px, 0.85vw, 12px); font-size: clamp(4px, 0.45vw, 6px); }
-.openhand-cards .openhand-meta { align-self: center; justify-self: center; grid-column: 1 / -1; }
-.openhands-note { flex: 0 0 auto; margin: 13px 0 0; text-align: center; font-size: 9px; color: var(--muted); letter-spacing: 0.1em; }
 
 /* 键盘操作说明 */
 .help-modal { width: min(660px, 92vw); }
@@ -2111,9 +2036,7 @@ input, textarea { font: inherit; }
   .level-board { display: none; }
   .tutorial-main { grid-template-columns: minmax(280px, 0.8fr) minmax(410px, 1.2fr); padding: 20px 4vw; gap: 22px; }
   .tutorial-stage { min-height: 360px; }
-  .peek-west, .peek-east { width: 200px; }
-  .peek-hand .mini-card { --mini-w: 38px; --mini-h: 55px; }
-  .peek-north .mini-card { margin-left: -15px; }
+
 }
 
 @media (max-height: 780px) {
@@ -2147,20 +2070,12 @@ input, textarea { font: inherit; }
   .game-header-actions .round-btn:not(.icon-only) { display: none; }
   .seat-west { left: 8px; }
   .seat-east { right: 8px; }
-  .peek-west, .peek-east { display: none; }
   .table-felt { left: 4%; right: 4%; }
   .tutorial-main { grid-template-columns: 1fr; overflow: auto; }
   .tutorial-copy { max-width: none; }
   .tutorial-stage-wrap { min-height: 340px; }
   .tutorial-body { max-height: 200px; overflow: auto; }
-  .openhands-grid { grid-template-columns: 1fr; grid-template-rows: repeat(4, 1fr); overflow: auto; }
   .help-grid { grid-template-columns: 1fr; }
-}
-
-@media (max-height: 850px) {
-  .openhand-cards { grid-template-columns: repeat(9, clamp(30px, 4vw, 54px)); gap: 5px; }
-  .openhand-cards .mini-card b { font-size: clamp(12px, 1.3vw, 19px); }
-  .openhand-cards .mini-card i { font-size: clamp(7px, 0.8vw, 11px); }
 }
 
 @media (max-width: 640px) {
@@ -2200,9 +2115,6 @@ input, textarea { font: inherit; }
   .table-btn small { display: none; }
   #hint-btn { min-width: 76px; }
   .table-felt { left: 2%; right: 2%; }
-  .peek-north { width: 96%; top: 70px; }
-  .peek-north .mini-card { --mini-w: 30px; --mini-h: 44px; margin-left: -18px; }
-  .peek-west, .peek-east { display: none; }
   .modal { padding: 26px 20px 22px; }
   .result-ranks { grid-template-columns: repeat(2, 1fr); }
   .tutorial-head { padding: 0 14px; grid-template-columns: auto 1fr auto; gap: 10px; }
@@ -2223,9 +2135,6 @@ input, textarea { font: inherit; }
   .demo-seat small { font-size: 7px; }
   .tutorial-foot { padding: 0 14px; flex-basis: 66px; }
   .tutorial-dots { display: none; }
-  .openhands-shell { padding: 16px 14px 12px; }
-  .openhands-grid { grid-template-columns: 1fr; grid-template-rows: none; overflow: auto; }
-  .openhand-panel { min-height: 130px; }
   .rules-drawer { width: 100vw; }
   .drawer-head { padding: 20px 20px 14px; }
   .rules-body { padding: 8px 20px 20px; }
@@ -2239,7 +2148,7 @@ input, textarea { font: inherit; }
 }
 
 /* 小牌间距兜底 */
-.rule-cards, .openhand-cards { row-gap: 4px; }
+.rule-cards { row-gap: 4px; }
 
 /* ============================ 教学补充 ============================ */
 
@@ -2399,11 +2308,6 @@ input, textarea { font: inherit; }
   to { opacity: 1; transform: translateY(var(--arc-y, 0px)) scale(1) rotate(0); }
 }
 
-.peek-hand .mini-card { animation: miniIn 0.3s var(--ease-out) both; }
-@keyframes miniIn {
-  from { opacity: 0; transform: translateY(-4px); }
-  to { opacity: 1; transform: translateY(0); }
-}
 
 /* ============================ 极矮窗口 · 紧凑模式 ============================ */
 @media (max-height: 700px) {
@@ -2447,31 +2351,11 @@ input, textarea { font: inherit; }
   .own-area { padding: 0 14px 8px; }
   .playing-card { --card-w: 78px; --card-h: 110px; }
 
-  .peek-west, .peek-east { display: none; }
-  .peek-north { top: 66px; }
-
   .toast { bottom: 216px; }
   .table-btn { height: 36px; min-width: 60px; padding: 0 10px; font-size: 10px; }
   .table-btn.primary { height: 40px; min-width: 84px; }
   .table-btn small { display: none; }
   #hint-btn { min-width: 72px; }
-
-  .openhands-shell { padding: 12px 20px 10px; }
-  .openhands-head h2 { margin: 3px 0 0; font-size: 20px; }
-  .openhands-head .eyebrow { display: none; }
-  .openhands-head .close-btn { width: 32px; height: 32px; }
-  .openhands-grid { gap: 8px; margin-top: 10px; }
-  .openhand-panel { padding: 8px 10px; border-radius: 10px; }
-  .openhand-head { gap: 6px; margin-bottom: 4px; }
-  .openhand-head .avatar { width: 24px; height: 24px; font-size: 11px; }
-  .openhand-head b { font-size: 10px; }
-  .openhand-head .openhand-meta { font-size: 8px; }
-  .openhand-cards { grid-template-columns: repeat(13, minmax(0, 1fr)); gap: 3px; padding: 2px 0; }
-  .openhand-cards .mini-card { border-radius: 4px; padding: 2px 0 0 3px; }
-  .openhand-cards .mini-card b { font-size: 11px; }
-  .openhand-cards .mini-card i { font-size: 7px; margin-top: 0; }
-  .openhand-cards .mini-card .mini-wild { width: 7px; height: 7px; font-size: 4px; }
-  .openhands-note { margin: 6px 0 0; font-size: 8px; }
 
   .tribute-modal { width: min(900px, 96vw); padding: 22px 24px 18px; }
   .tribute-modal h2 { margin-top: 6px; font-size: 26px; }
@@ -2909,22 +2793,6 @@ body.font-large .setting-copy span { font-size: 11px; }
 .home-avatar svg { display: block; width: 100%; height: 100%; }
 .home-avatar:hover { transform: translateY(-1px); filter: brightness(1.08); }
 
-/* 首页的小按钮 */
-.mini-btn {
-  height: 28px;
-  padding: 0 11px;
-  border-radius: 7px;
-  border: 1px solid rgba(216, 181, 109, 0.34);
-  background: rgba(216, 181, 109, 0.08);
-  color: var(--gold-300);
-  font-size: 10px;
-  letter-spacing: 0.06em;
-  white-space: nowrap;
-  transition: 0.2s;
-}
-
-.mini-btn:hover { border-color: rgba(216, 181, 109, 0.6); background: rgba(216, 181, 109, 0.15); }
-
 /* 设置里的头像选择 */
 .setting-row-avatar { align-items: flex-start; }
 .setting-row-avatar .setting-copy { padding-top: 4px; }
@@ -3200,9 +3068,10 @@ body.font-large .setting-copy span { font-size: 11px; }
 .big-hand.is-stack .playing-card.joker .pc-corner.tl { left: calc(var(--card-w) * 0.07); top: calc(var(--card-w) * 0.055); }
 .big-hand.is-stack .playing-card::after { display: none; }
 /* 选中：只上浮、加金边、微微提亮，不改变前后次序（改变次序会把旁边的牌盖住，
-   导致没法继续点选后面的牌）。 */
+   导致没法继续点选后面的牌）。上浮多少由 layoutStackHand() 按每层的错开量给（--stack-lift）：
+   浮得太多会把上面那一张露出来的边盖住，手机上一层只错开十几像素，那一张就点不中了。 */
 .big-hand.is-stack .playing-card.is-selected {
-  transform: translateY(calc(var(--arc-y, 0px) - 14px)) scale(1.03);
+  transform: translateY(calc(var(--arc-y, 0px) - var(--stack-lift, 14px))) scale(1.03);
   filter: brightness(1.04) saturate(1.05);
   box-shadow:
     0 0 0 2px rgba(232, 205, 142, 0.95),
@@ -3540,7 +3409,6 @@ body.font-large .setting-copy span { font-size: 11px; }
   .felt-corner { display: none; }
   .felt-emblem { width: 180px; height: 180px; }
   .emblem-letter { font-size: 110px; }
-  .peek-hand { display: none; }
 
   /* ---------- 牌桌：座位 ---------- */
   .seat-west { left: max(8px, env(safe-area-inset-left)); top: 18px; }

@@ -80,10 +80,6 @@
     return LEVEL_NAMES[level] || String(level);
   }
 
-  function suitOf(card) {
-    return SUIT_MAP[card.suit] || null;
-  }
-
   function cardLabel(card) {
     if (card.rank === 16) return "小王";
     if (card.rank === 17) return "大王";
@@ -170,10 +166,6 @@
       map.get(card.rank).push(card);
     }
     return map;
-  }
-
-  function lowAValue(rank) {
-    return rank === 14 ? 1 : rank;
   }
 
   function windowValues(start, count) {
@@ -704,7 +696,6 @@
       this.options = {
         humanSeats: [0],
         difficulty: "standard",
-        openHands: false,
         beginnerHints: false,
         rng: Math.random,
         ...options,
@@ -837,22 +828,6 @@
         if (this.players[s].hand.length > 0) return s;
       }
       return null;
-    }
-
-    cardsForSeat(seat) {
-      return this.players[seat].hand;
-    }
-
-    hasCard(seat, cardId) {
-      return this.players[seat].hand.some((c) => c.id === cardId);
-    }
-
-    currentPlayer() {
-      return this.turn === null ? null : this.players[this.turn];
-    }
-
-    isHumanTurn() {
-      return this.phase === "playing" && this.turn !== null && this.players[this.turn].isHuman;
     }
 
     humanSeats() {
@@ -1321,11 +1296,17 @@
         this.matchWinner = winnerTeam;
         this.matchWon = true;
       }
+      // 已经到 A 却没过 A 时别说“升了几级”：级别其实没动。
+      const outcome = passedA
+        ? "过 A，赢下整场"
+        : winnerLevelBefore === 14
+          ? playedOwnA
+            ? "队友末游，打 A 未过"
+            : "已到 A，下一局打自己的 A"
+          : `升 ${upgradeBy} 级`;
       this.log.push({
         kind: "round-end",
-        text: `本局结束：${TEAM_NAMES[winnerTeam]}获胜，${
-          passedA ? "过 A，赢下整场" : `升 ${upgradeBy} 级`
-        }`,
+        text: `本局结束：${TEAM_NAMES[winnerTeam]}获胜，${outcome}`,
       });
     }
 
@@ -1376,7 +1357,6 @@
         options: {
           humanSeats: this.options.humanSeats.slice(),
           difficulty: this.options.difficulty,
-          openHands: this.options.openHands,
           beginnerHints: this.options.beginnerHints,
         },
         players: this.players,

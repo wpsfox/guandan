@@ -75,13 +75,6 @@
     return SEAT_STYLES[seat] || { key: "standard", name: "牌手", desc: "", bombCost: 1, leadLength: 1, passBias: 0 };
   }
 
-  function cardsKey(cards) {
-    return cards
-      .map((c) => c.id)
-      .sort()
-      .join("|");
-  }
-
   function splitHand(hand, level) {
     const wilds = [];
     const naturals = [];
