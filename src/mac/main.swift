@@ -338,7 +338,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
           active: document.querySelector('.screen.is-active')?.id || null,
           phase: window.__gd?.phase || null,
           cards: document.querySelectorAll('#big-hand .playing-card').length,
-          openhands: !document.querySelector('#openhands-overlay')?.hidden,
           menu: !document.querySelector('#menu-overlay')?.hidden,
           rules: !document.querySelector('#rules-overlay')?.hidden,
           tribute: !document.querySelector('#tribute-overlay')?.hidden
@@ -367,12 +366,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         func clickScript(_ selector: String) -> String {
             "document.querySelector(\"\(selector)\")?.click();"
         }
+        // 开新局会把没打完的存档盖掉：首页上有“继续上局”的时候，诊断流程不碰单机牌局
+        func startSoloScript() -> String {
+            "(() => { if (!document.querySelector('#resume-card')?.hidden) { console.warn('[diag] 有没打完的牌局，诊断流程不开新局'); return; } document.querySelector('#start-known-btn')?.click(); })()"
+        }
 
         let steps: [(TimeInterval, String)]
         switch flow {
         case "game":
             steps = [
-                (0.45, clickScript("#start-known-btn")),
+                (0.45, startSoloScript()),
                 (2.30, "SNAP:/tmp/guandan-game.png"),
                 (2.55, clickScript("#game-rules-btn")),
                 (3.15, "SNAP:/tmp/guandan-rules.png"),
@@ -382,9 +385,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
                 (4.55, clickScript("#menu-resume-btn")),
                 (4.95, "SNAP:/tmp/guandan-game-return.png"),
             ]
-        case "solo", "party4":
+        case "solo":
             steps = [
-                (0.40, clickScript("#start-known-btn")),
+                (0.40, startSoloScript()),
                 (2.40, "SNAP:/tmp/guandan-solo.png"),
                 (2.65, clickScript("#game-rules-btn")),
                 (3.25, "SNAP:/tmp/guandan-solo-rules.png"),
@@ -407,7 +410,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
             ]
         case "tribute":
             steps = [
-                (0.45, clickScript("#start-known-btn")),
+                (0.45, startSoloScript()),
                 (2.05, "window.__gdDebug && window.__gdDebug.forceHumanTribute();"),
                 (2.65, "SNAP:/tmp/guandan-tribute.png"),
                 (2.90, "document.querySelector('#tribute-hand .playing-card:not(.is-ineligible)')?.click();"),
