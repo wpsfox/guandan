@@ -2591,7 +2591,7 @@
   function returnCardEligible(card) {
     const game = state.game;
     if (!game || !game.tribute || !game.tribute.pendingReturn) return false;
-    // 规则引擎在没有 10 以下的牌时会允许从手里还一张；界面跟着同一套规则，
+    // 规则引擎在没有不超过 10 的牌时会允许从手里还一张；界面跟着同一套规则，
     // 否则四张牌全灰、确认按钮永远点不了。
     return game.eligibleReturnCards(game.tribute.pendingReturn.recipient).some((item) => item.id === card.id);
   }
@@ -2616,7 +2616,7 @@
 
   function tributeHintText() {
     const game = state.game;
-    if (!game || !game.tribute || !game.tribute.pendingReturn) return "请选择一张 10 以下的牌";
+    if (!game || !game.tribute || !game.tribute.pendingReturn) return "请选择一张不超过 10 的牌";
     const hand = game.players[game.tribute.pendingReturn.recipient].hand;
     const selected = hand.find((card) => card.id === state.tributeSelection);
     const recommend = state.tributeRecommend;
@@ -2627,7 +2627,7 @@
       return base;
     }
     if (recommend) return `建议还 ${E.cardLabel(recommend.card)}：${recommend.reason}`;
-    return "请选择一张 10 以下的牌";
+    return "请选择一张不超过 10 的牌";
   }
 
   function renderTributeHand() {
@@ -2721,8 +2721,8 @@
     if (title) title.textContent = `还贡给 ${displayPlayerName(payer)}`;
     if (sub) {
       sub.textContent = normalRule
-        ? `${displayPlayerName(payer)} 向你进贡了大牌。按规则，你需要还一张 10 以下的牌；级牌、逢人配和王都不能还。`
-        : `${displayPlayerName(payer)} 向你进贡了大牌。你手里没有 10 以下的牌，按规则只能还一张现有的牌。`;
+        ? `${displayPlayerName(payer)} 向你进贡了大牌。按规则，你需要还一张不超过 10 的牌（10 可以还）；级牌、逢人配和王都不能还。`
+        : `${displayPlayerName(payer)} 向你进贡了大牌。你手里没有 10 或更小的可还的牌，按规则只能还手里最小的一张。`;
     }
     if (logHost) {
       logHost.innerHTML = (game.tribute.logs || [])
@@ -2744,7 +2744,7 @@
     const hand = game.players[game.tribute.pendingReturn.recipient].hand;
     const card = hand.find((c) => c.id === cardId);
     if (!card || !returnCardEligible(card)) {
-      toast("只能还 10 以下的牌，级牌和王不行");
+      toast("只能还不超过 10 的牌，级牌和王不行");
       Sound.error();
       return;
     }
@@ -4091,6 +4091,8 @@
         <div class="rule-example"><span class="rule-example-label">钢板</span><div class="rule-cards" data-demo="S7,H7,D7,C8,D8,H8"></div></div>
         <ul class="rule-list">
           <li>顺子为五张连续单牌；三连对为三组连续对子；钢板为两组连续三张。</li>
+          <li>两张大王、两张小王各算一个对子；大王加小王不是对子。</li>
+          <li>级牌按自己的点数放进顺子、三连对和钢板：打 5 时，3 4 5 6 7 是顺子，33 44 55 是三连对。</li>
           <li>A 在顺子中可当 1 或 14；连对与钢板同样允许 A 接在 2 前或 K 后。</li>
           <li>三带二只比较三张的点数，对子不参与大小比较。</li>
         </ul>
@@ -4114,7 +4116,7 @@
     {
       title: "逢人配怎么用",
       html: `
-        <p>逢人配只在需要时改变身份：可以补顺子、连对、钢板、三带二，也可以把同点牌补成炸弹。</p>
+        <p>逢人配只在需要时改变身份：可以补顺子、同花顺、连对、钢板、三带二，也可以把同点牌补成炸弹。</p>
         <p><strong>只有红桃级牌是逢人配。</strong>打 2 时，只有 ♥2 能变牌；♠2、♣2、♦2 虽然也是级牌，但只能按 2 使用，不能变成 Q、8 或其他点数。逢人配跟着本局级别走：本局打 8，逢人配就是 ♥8。</p>
         <p>它不能用来配王，因此凑不出第二个天王炸。单独打出时，它仍是一张级牌。</p>
         <div class="rule-callout">
@@ -4132,7 +4134,7 @@
     {
       title: "进贡与还贡",
       html: `
-        <p>上一局的<strong>末游</strong>向<strong>头游</strong>进贡手中最大的牌（逢人配除外）。头游收到后，还一张 <em>10 以下</em>的牌；级牌、逢人配和王都不能还。</p>
+        <p>上一局的<strong>末游</strong>向<strong>头游</strong>进贡手中最大的牌（逢人配除外）。头游收到后，还一张<em>不超过 10</em> 的牌（10 可以还）；级牌、逢人配和王都不能还。手里没有这样的牌时，还最小的牌。</p>
         <p>如果上一局是<strong>双下</strong>（头游与二游同队），输方两人都要进贡，贡牌大的给头游，另一张给二游，再分别还贡。</p>
         <p>若进贡方合计握有<strong>两张大王</strong>，可以抗贡，本局免进贡。正常进贡后由进贡者先出牌；抗贡时由头游先出牌。</p>
       `,

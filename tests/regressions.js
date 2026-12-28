@@ -270,4 +270,67 @@ for (const difficulty of ["easy", "standard", "challenge"]) {
   assert.equal(back.passedA, true);
   assert.equal(theirLevel.matchWinner, 0);
 }
+
+// 牌型规定以国家体育总局棋牌运动管理中心《竞技掼蛋竞赛规则（试行）》为准，逐条钉住：
+//   第三条：对子包括两张大王和两张小王；顺子是五张；三连对是三对；三同连张是两个三张。
+//   第四条：A 可以当最小的 1；四大天王 > 五张以上的炸弹 > 同花顺 > 五张炸弹 > 四张炸弹 > 普通牌型；不比花色。
+//   第五条：级牌在顺子、三连对、三同连张里按自己的牌点插带；红桃级牌（逢人配）只是不能替代大小王。
+//   第十条：还牌不超过 10，级牌、逢人配、王不能还；一张能还的都没有时才还别的。
+{
+  const at = (level, ...ids) => E.parsePlay(cards(...ids), level);
+  const type = (level, ...ids) => (at(level, ...ids) || {}).type || null;
+
+  // 打 7，红桃 7 是逢人配
+  assert.equal(type(7, "BJ_0", "BJ_1"), "pair");
+  assert.equal(type(7, "SJ_0", "SJ_1"), "pair");
+  assert.equal(type(7, "BJ_0", "SJ_0"), null);
+  assert.equal(type(7, "S3_0", "S4_0", "S5_0", "S6_0", "S7_0"), "straightflush");
+  assert.equal(type(7, "S3_0", "S4_0", "S5_0", "S6_0", "H7_0"), "straightflush"); // 逢人配补同花顺
+  assert.equal(type(7, "S3_0", "S4_0", "S5_0", "S6_0", "H7_0", "C8_0"), null); // 顺子只有五张
+  assert.equal(type(7, "S3_0", "H3_0", "S4_0", "H4_0", "S5_0", "H5_0"), "pairseq");
+  assert.equal(type(7, "S3_0", "H3_0", "S4_0", "H4_0", "S5_0", "H5_0", "S6_0", "H6_0"), null); // 三连对只有三对
+  assert.equal(type(7, "S4_0", "H4_0", "C4_0", "S5_0", "H5_0", "C5_0"), "steel");
+  assert.equal(type(7, "S4_0", "H4_0", "C4_0", "S5_0", "H5_0", "C5_0", "S6_0", "H6_0", "C6_0"), null); // 三同连张只有两个
+  assert.equal(type(7, "BJ_0", "BJ_1", "SJ_0", "SJ_1"), "jokerbomb");
+
+  // A 当 1
+  assert.equal(type(7, "S14_0", "S2_0", "S3_0", "S4_0", "S5_0"), "straightflush");
+  assert.equal(type(7, "S14_0", "H14_0", "S2_0", "H2_0", "S3_0", "H3_0"), "pairseq");
+  assert.equal(type(7, "S14_0", "H14_0", "C14_0", "S2_0", "H2_0", "C2_0"), "steel");
+
+  // 级牌按自己的牌点插带（打 5）
+  assert.equal(type(5, "S3_0", "H4_0", "S5_0", "C6_0", "D7_0"), "straight");
+  assert.equal(type(5, "S3_0", "H3_0", "S4_0", "H4_0", "S5_0", "C5_0"), "pairseq");
+  assert.equal(type(5, "S4_0", "H4_0", "C4_0", "S5_0", "C5_0", "D5_0"), "steel");
+  assert.equal(type(2, "S14_0", "C2_0", "S3_0", "S4_0", "S5_0"), "straight");
+
+  // 逢人配不能配王
+  assert.equal(type(7, "H7_0", "BJ_0"), null);
+  assert.equal(type(7, "H7_0", "BJ_0", "BJ_1"), null);
+
+  // 牌型大小
+  const flush = at(7, "S3_0", "S4_0", "S5_0", "S6_0", "S7_0");
+  const five = at(7, "S9_0", "H9_0", "C9_0", "D9_0", "H7_0");
+  const six = at(7, "S9_0", "H9_0", "C9_0", "D9_0", "H7_0", "H7_1");
+  const eight = at(7, "S9_0", "H9_0", "C9_0", "D9_0", "S9_1", "H9_1", "C9_1", "D9_1");
+  const four = at(7, "S8_0", "H8_0", "C8_0", "D8_0");
+  const plain = at(7, "S3_0", "H4_0", "S5_0", "C6_0", "D7_0");
+  const kings = at(7, "BJ_0", "BJ_1", "SJ_0", "SJ_1");
+  assert.ok(E.beats(flush, five) && !E.beats(five, flush)); // 同花顺 > 五张炸弹
+  assert.ok(E.beats(six, flush) && !E.beats(flush, six)); // 六张炸弹 > 同花顺
+  assert.ok(E.beats(five, four) && E.beats(four, plain) && !E.beats(plain, four));
+  assert.ok(E.beats(kings, eight) && !E.beats(eight, kings));
+  assert.ok(!E.beats(at(7, "H3_0", "H4_0", "H5_0", "H6_0", "D7_0"), at(7, "S3_0", "S4_0", "S5_0", "S6_0", "C7_0"))); // 不比花色
+  assert.ok(E.beats(at(5, "SJ_0"), at(5, "H5_0")) && E.beats(at(5, "H5_0"), at(5, "S14_0"))); // 小王 > 级牌 > A
+  assert.ok(E.beats(at(5, "BJ_0", "BJ_1"), at(5, "SJ_0", "SJ_1"))); // 两张大王 > 两张小王
+
+  // 还牌：不超过 10，级牌、逢人配、王不行；一张能还的都没有时才都能还
+  const game = new E.Game();
+  game.startMatch();
+  game.level = 5;
+  game.players[0].hand = cards("S10_0", "S11_0", "S5_0", "H5_0", "BJ_0", "SJ_0");
+  assert.deepEqual(game.eligibleReturnCards(0).map((c) => c.id), ["S10_0"]);
+  game.players[0].hand = cards("S11_0", "BJ_0");
+  assert.deepEqual(game.eligibleReturnCards(0).map((c) => c.id).sort(), ["BJ_0", "S11_0"]);
+}
 console.log("掼蛋近期回归：全部通过");

@@ -1008,7 +1008,7 @@
       const hasLegal = hand.some((c) => !isWild(c, this.level) && c.rank < 16 && rankPower(c.rank, this.level) <= 10);
       const isLegal = !isWild(card, this.level) && card.rank < 16 && rankPower(card.rank, this.level) <= 10;
       if (!automatic && hasLegal && !isLegal) {
-        return { ok: false, error: "还贡牌必须是 10 以下（不含级牌、逢人配与王）" };
+        return { ok: false, error: "还贡牌必须不超过 10（不含级牌、逢人配与王）" };
       }
       this.players[recipientSeat].hand = this.players[recipientSeat].hand.filter((c) => c.id !== cardId);
       this.players[pending.payer].hand.push(card);
