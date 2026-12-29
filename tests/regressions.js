@@ -37,26 +37,43 @@ function position(own, next, previous, leadingSeat = 3) {
   return game;
 }
 
-// 联机电脑必须实际执行“不压搭档”，即使手上有炸弹能一把出完。
+// 搭档领出一张 7，我手里只剩一个炸弹，下下家的对手只剩一张 8：
+// 出炸弹就是头游；不出的话，等对手用 8 接走就白送一个头游。联机电脑必须出。
 {
   const own = cards("S9_0", "C9_0", "D9_0", "H9_0");
   const table = new Table();
   table.game = position(own, cards("S8_0"), cards("S7_0"), 2);
   table.stage = "playing";
   table.botMove(0);
-  assert.equal(table.game.players[0].hand.length, 4);
-  assert.equal(table.game.lastAction.kind, "pass");
+  assert.equal(table.game.players[0].hand.length, 0);
+  assert.equal(table.game.lastAction.kind, "play");
+  assert.deepEqual(table.game.finishOrder, [0]);
+
+  // 搭档的牌已经没人压得住（比如一张大王），我手里的炸弹炸完还剩两张散牌、接不上：犯不上去压
+  const mateWins = position(cards("S9_0", "C9_0", "D9_0", "H9_0", "S3_0", "S5_0"), cards("S8_0"), cards("BJ_0"), 2);
+  assert.equal(AI.chooseTurn(mateWins, 0, "challenge").action, "pass");
+  assert.equal(AI.chooseTurn(mateWins, 0, "standard").action, "pass");
 }
 
-// 下家只剩一张时，领出优先走组合，散牌则出最大的。
+// 下家只剩一张时，领出优先走组合，散牌则出下家接不住的。
+// 休闲档照老规矩出最大的；标准 / 挑战档只要出的单张比下家那张 8 大就算对
+// （先出 10、把 A 留着拦对手喂牌，是说得通的）。
+const rankOf = (cardId) => deck.get(cardId).rank;
 for (const difficulty of ["easy", "standard", "challenge"]) {
   const next = cards("S8_0");
   const pair = position(cards("S7_0", "D7_0", "S14_0"), next);
   assert.equal(AI.chooseTurn(pair, 0, difficulty).play.type, "pair");
   const singles = position(cards("S5_0", "S10_0", "S14_0"), next);
-  assert.deepEqual(AI.chooseTurn(singles, 0, difficulty).cards, ["S14_0"]);
+  const lead = AI.chooseTurn(singles, 0, difficulty);
+  assert.equal(lead.play.type, "single");
+  assert.ok(rankOf(lead.cards[0]) > 8, `${difficulty} 领出了 ${lead.cards}`);
+  if (difficulty === "easy") assert.deepEqual(lead.cards, ["S14_0"]);
   const follow = position(cards("S5_0", "S10_0", "S14_0"), next, cards("S6_0"));
-  assert.deepEqual(AI.chooseTurn(follow, 0, difficulty).cards, ["S14_0"]);
+  const followed = AI.chooseTurn(follow, 0, difficulty);
+  assert.equal(followed.action, "play");
+  assert.equal(followed.play.type, "single");
+  assert.ok(rankOf(followed.cards[0]) > 8, `${difficulty} 接出了 ${followed.cards}`);
+  if (difficulty === "easy") assert.deepEqual(followed.cards, ["S14_0"]);
 }
 
 // 炸弹加两张散牌先走散牌。只有对手快走完时才用炸弹抢牌权。
@@ -84,9 +101,13 @@ for (const difficulty of ["easy", "standard", "challenge"]) {
     canFollow.players[3].hand = almostOut;
     assert.deepEqual(AI.chooseTurn(canFollow, 0, difficulty).cards, ["S5_0"]);
 
+    // 对手还剩 3 张：休闲档嫌早，先不炸。标准 / 挑战档按局面算：这里对手剩下的三张互相不搭，
+    // 模拟下来现在就炸（赢面 40%）比干等他一手一手走完（7%）强得多，所以会炸。反正不能拆炸弹去压。
     const shouldWait = position(own, next, cards("S6_0"));
     shouldWait.players[3].hand = next;
-    assert.equal(AI.chooseTurn(shouldWait, 0, difficulty).action, "pass");
+    const waiting = AI.chooseTurn(shouldWait, 0, difficulty);
+    assert.ok(waiting.action === "pass" || waiting.play.bomb, `${difficulty}：${waiting.action} ${waiting.cards}`);
+    if (difficulty === "easy") assert.equal(waiting.action, "pass");
 
     const mustBlock = position(own, next, cards("S6_0"));
     mustBlock.players[3].hand = almostOut;

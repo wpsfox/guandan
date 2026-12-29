@@ -1,13 +1,15 @@
 /* =========================================================
    掼蛋 · 电脑牌手
-   三档风格：休闲 / 标准 / 挑战
+   三档难度：休闲 / 标准 / 挑战
    只使用自己的手牌、公开牌和公开张数，不偷看别人的手牌。
+   休闲档用本文件里“走一步看一步”的简单打法（chooseTurnLegacy）；
+   标准和挑战交给 hint.js 那套会盘算的（拆手数、守不守得住、残局模拟）。
    ========================================================= */
 (function (root, factory) {
-  const api = factory(root.GDEngine || (typeof require === "function" ? require("./engine.js") : null));
+  const api = factory(root.GDEngine || (typeof require === "function" ? require("./engine.js") : null), root);
   if (typeof module === "object" && module.exports) module.exports = api;
   root.GDAI = api;
-})(typeof globalThis !== "undefined" ? globalThis : this, function (E) {
+})(typeof globalThis !== "undefined" ? globalThis : this, function (E, root) {
   "use strict";
   if (!E) throw new Error("GDAI requires GDEngine");
 
@@ -571,7 +573,8 @@
     return best;
   }
 
-  function chooseTurn(game, seat, difficulty = "standard") {
+  /** 休闲档的打法，也是模拟残局时各家用的打法：一步贪心打分，快（约 0.1 毫秒）。 */
+  function chooseTurnLegacy(game, seat, difficulty = "standard") {
     if (!game || game.phase !== "playing" || game.turn !== seat) return { action: "wait" };
     const level = game.level;
     const hand = game.players[seat].hand;
@@ -658,6 +661,74 @@
     };
   }
 
+  // ---------- 对外：按难度选打法 ----------
+
+  // 会盘算的那套在 hint.js 里，排在本文件后面加载。用到时再去找，两个文件就不用互相引用；
+  // 联机服务器、桌面版、网页版都一样，不会漏掉哪一边还在用旧打法。
+  let brain = null;
+  function getBrain() {
+    if (brain) return brain;
+    let mod = root.GDHint || null;
+    if (!mod && typeof require === "function") {
+      try {
+        mod = require("./hint.js");
+      } catch (e) {
+        mod = null;
+      }
+    }
+    brain = mod && typeof mod.decide === "function" ? mod : null;
+    return brain;
+  }
+
+  function finishDecision(game, seat, decision, difficulty) {
+    if (!decision) return null;
+    if (decision.action === "play") {
+      // 算出来的牌万一出不了（不应该发生），退回简单打法，别让牌局卡住
+      if (!decision.cards || !game.validateSelection(seat, decision.cards).ok) return null;
+    } else if (decision.action !== "pass") return null;
+    decision.thinkMs = thinkingDelay(difficulty);
+    return decision;
+  }
+
+  function chooseTurn(game, seat, difficulty = "standard") {
+    if (difficulty === "easy") return chooseTurnLegacy(game, seat, difficulty);
+    const mod = getBrain();
+    if (mod) {
+      const decision = finishDecision(game, seat, mod.decide(game, seat, difficulty), difficulty);
+      if (decision) return decision;
+    }
+    return chooseTurnLegacy(game, seat, difficulty);
+  }
+
+  /**
+   * 和 chooseTurn 一样，但可以分几小段算：返回 { done, decision, advance }。
+   * advance() 每次算一小会儿；done 为 true 时 decision 可用（普通打法一上来就 done）。
+   * 界面用它一边等“思考时间”一边算，不卡住动画。
+   */
+  function startTurn(game, seat, difficulty = "standard") {
+    const plain = () => ({ done: true, decision: chooseTurnLegacy(game, seat, difficulty), advance: null });
+    if (difficulty === "easy") return plain();
+    const mod = getBrain();
+    if (!mod || typeof mod.startDecide !== "function") return plain();
+    const job = mod.startDecide(game, seat, difficulty);
+    if (!job) return plain();
+    const out = { done: false, decision: null, advance: null };
+    const settle = () => {
+      out.done = true;
+      // 算不出来、或者算出的牌出不了（不应该发生）：退回简单打法，别让牌局卡住
+      out.decision = finishDecision(game, seat, job.decision, difficulty) || chooseTurnLegacy(game, seat, difficulty);
+    };
+    if (job.done) settle();
+    else {
+      out.advance = () => {
+        if (out.done) return;
+        job.advance();
+        if (job.done) settle();
+      };
+    }
+    return out;
+  }
+
   function applyTurn(game, seat, decision) {
     if (decision?.action === "play" && decision.cards?.length) {
       const result = game.play(seat, decision.cards);
@@ -715,6 +786,9 @@
     seatStyle,
     generateCandidates,
     chooseTurn,
+    chooseTurnLegacy,
+    startTurn,
+    thinkingDelay,
     applyTurn,
     suggestForHuman,
     getPlayableCandidates,

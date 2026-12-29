@@ -2,7 +2,8 @@
    1. 听提示自动打若干局：每条建议都合法、理由具体、方案不重复、不超过 4 个
    2. 同一个局面算两遍结果相同；分步算和一次算完结果相同
    3. 不该压搭档的时候不压
-   4. 和“电脑自己出”比胜率（同样的牌，0 号座位一边听提示，一边按电脑的打法）
+   4. 和简单打法比胜率（同样的牌，0 号座位一边听提示，一边按 ai.js 里走一步看一步的打法；
+      标准和挑战档的电脑现在用的就是这套提示，所以它比简单打法强，电脑才算变强了）
    随机数全部固定，每次跑出来的数字都一样。
    运行：node tests/hint.js [第 4 项的局数，默认 240] */
 "use strict";
@@ -110,7 +111,9 @@ function play(hands, seed, useHint, strict) {
         if (partnerLeading) s.partnerTurns++;
         if (option.action === "play") cards = option.cards;
       } else {
-        const call = AI.chooseTurn(game, seat, "standard");
+        // 其余座位、以及“不听提示”的那一边，都用 ai.js 里走一步看一步的简单打法，
+        // 这样比出来的差别才是这套推算带来的
+        const call = AI.chooseTurnLegacy(game, seat, "standard");
         if (call.action === "play" && call.cards) cards = call.cards;
       }
 
@@ -138,14 +141,13 @@ check(strict.overPartner <= strict.partnerTurns * 0.15, "压搭档的提示太�
 check(strict.maxMs < 2000, `有一次提示算得太慢：${strict.maxMs.toFixed(0)} 毫秒`);
 check(strict.reasons.size >= 15, "理由太单调");
 
-/* ---------- 4. 和电脑自己的打法比胜率 ---------- */
-const hands = Number(process.argv[2] || 240);
-console.log(`同样的 ${hands} 局，0 号座位一边听提示、一边按电脑的打法……`);
+/* ---------- 4. 和简单打法比胜率 ---------- */const hands = Number(process.argv[2] || 240);
+console.log(`同样的 ${hands} 局，0 号座位一边听提示、一边按简单打法……`);
 const byHint = play(hands, 20260606, true, false);
 const byAI = play(hands, 20260606, false, false);
 console.log(
   `  听提示：我方获胜 ${percent(byHint.win, byHint.hands)}，升 ${byHint.pts} 级，对方升 ${byHint.oppPts} 级；` +
-    `电脑打法：我方获胜 ${percent(byAI.win, byAI.hands)}，升 ${byAI.pts} 级，对方升 ${byAI.oppPts} 级`
+    `简单打法：我方获胜 ${percent(byAI.win, byAI.hands)}，升 ${byAI.pts} 级，对方升 ${byAI.oppPts} 级`
 );
 check(byHint.win >= byAI.win, `听提示反而赢得少：${byHint.win} 对 ${byAI.win}`);
 

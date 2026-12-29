@@ -1,12 +1,14 @@
 /* =========================================================
-   掼蛋 · 出牌提示
+   掼蛋 · 会盘算的出牌推算
+   给三处用：玩家的“提示”按钮、标准和挑战档的电脑玩家、联机房间里的电脑。
    只看自己手里的牌、打出过的牌、各家剩几张，不偷看别人的牌。
    思路：
-   1. 先把手里的牌拆成最少的几手（见 hand.js），出牌尽量不拆散组合；
+   1. 先把手里的牌拆成最少的几手（见 hand.js；逢人配能补上的连牌也算），出牌尽量不拆散组合；
    2. 数一数没见过的牌里还有哪些能压住某一手，估出这一手守得住的把握；
-   3. 残局牌少时，把没见过的牌按各种分法分给另外三家，各自模拟到本局结束，
+   3. 牌少时，把没见过的牌按各种分法分给另外三家，各自模拟到本局结束，
       比较每种出法最后赢的机会。
    同一个局面每次给出的建议相同；连按提示可以在几个方案之间切换。
+   电脑玩家按难度给算力（见 LEVELS），并且限时：慢机器上少模拟几种，不卡住画面。
    ========================================================= */
 (function (root, factory) {
   const hasRequire = typeof require === "function";
@@ -30,7 +32,21 @@
     simHand: 10, // 自己剩牌不超过这么多时做模拟
     worlds: 24, // 模拟多少种分牌
     options: 6, // 最多比较几个出法
+    timeMs: 0, // 模拟最多花多少毫秒（0 = 不限）
+    exactCards: 12, // 四家剩牌加起来不超过这么多时，每种分牌不算到底不算完
+    exactMs: 8, // 一种分牌算到底最多花这么久，超了这种分牌改用模拟
   };
+
+  // 电脑玩家各档的算力。标准少算一点，挑战算到底；休闲档不用这一套（见 ai.js）。
+  const LEVELS = {
+    standard: { simulate: true, simTotal: 30, simHand: 9, worlds: 16, options: 6, timeMs: 16, exactCards: 10, exactMs: 5 },
+    challenge: { simulate: true, simTotal: 46, simHand: 16, worlds: 48, options: 7, timeMs: 45, exactCards: 12, exactMs: 8 },
+  };
+
+  const now =
+    typeof performance !== "undefined" && performance.now
+      ? () => performance.now()
+      : () => Date.now();
 
   // ---------- 小工具 ----------
 
@@ -73,21 +89,96 @@
 
   // ---------- 局面信息 ----------
 
-  /** 这手牌最少要出几次。逢人配能并进对子、单张的，不单独算一次。 */
-  function planHand(cards, level) {
+  /** 这手牌最少要出几次。逢人配能并进对子、单张的，不单独算一次；deep 时连“逢人配补一手缺牌的连牌 / 三带二”也找出来（慢一些）。 */
+  function planHand(cards, level, deep = false) {
     const split = HAND.decompose(cards, level);
     const units = [];
-    let wilds = 0;
-    let room = 0;
+    const wilds = [];
     for (const group of split.groups) {
-      if (group.type === "wild") {
-        wilds++;
-        continue;
-      }
-      units.push(group);
-      if (!SEQUENCE_TYPES.includes(group.type)) room += Math.max(0, 3 - group.cards.length);
+      if (group.type === "wild") wilds.push(group.cards[0]);
+      else units.push(group);
     }
-    return { units, wilds, hands: units.length + Math.max(0, wilds - room) };
+    let plan = simplePlan(units, wilds.length);
+    if (deep && wilds.length) plan = withWildPlans(cards, level, wilds, plan);
+    return plan;
+  }
+
+  function simplePlan(units, wildCount) {
+    let room = 0;
+    for (const unit of units) {
+      if (!SEQUENCE_TYPES.includes(unit.type)) room += Math.max(0, 3 - unit.cards.length);
+    }
+    return { units, wilds: wildCount, hands: units.length + Math.max(0, wildCount - room) };
+  }
+
+  /**
+   * 逢人配去补一手缺一两张的顺子、同花顺、连对、钢板或三带二，剩下的牌是不是更少手。
+   * hand.js 拆牌时逢人配只并进对子和单张，看不出这种省手的补法。
+   */
+  function withWildPlans(cards, level, wilds, best) {
+    const total = wilds.length;
+    const naturals = cards.filter((c) => !E.isWild(c, level));
+    const byRank = new Map();
+    for (const c of naturals) {
+      if (!byRank.has(c.rank)) byRank.set(c.rank, []);
+      byRank.get(c.rank).push(c);
+    }
+    const ofRank = (rank) => byRank.get(rank) || [];
+    const rankAt = (value) => (value === 1 ? 14 : value);
+    const seen = new Set();
+
+    // 用掉的真牌是 used、逢人配要 need 张：连这一手算上，剩下的最少几手
+    const tryPlan = (used, need) => {
+      const key = used.map((c) => c.id).sort().join("|") + "#" + need;
+      if (seen.has(key)) return;
+      seen.add(key);
+      const usedIds = new Set(used.map((c) => c.id));
+      const rest = cards.filter((c) => !usedIds.has(c.id));
+      for (let i = 0; i < need; i++) {
+        const index = rest.indexOf(wilds[i]);
+        if (index >= 0) rest.splice(index, 1);
+      }
+      const sub = planHand(rest, level, false);
+      const hands = 1 + sub.hands;
+      if (hands < best.hands) {
+        best = {
+          units: [{ type: "combo", cards: [...used, ...wilds.slice(0, need)] }].concat(sub.units),
+          wilds: sub.wilds,
+          hands,
+        };
+      }
+    };
+
+    // 连着的 span 个点数、每个点数拿 size 张；一个点数都没有的窗口不算
+    const windows = (span, size, take) => {
+      for (let low = 1; low <= 15 - span; low++) {
+        const picked = [];
+        let missing = 0;
+        let any = false;
+        for (let i = 0; i < span; i++) {
+          const got = take(rankAt(low + i));
+          if (got.length) any = true;
+          picked.push(...got);
+          missing += size - got.length;
+        }
+        if (any && missing >= 1 && missing <= total) tryPlan(picked, missing);
+      }
+    };
+    windows(5, 1, (rank) => ofRank(rank).slice(0, 1)); // 顺子
+    for (const suit of ["S", "H", "C", "D"]) {
+      windows(5, 1, (rank) => ofRank(rank).filter((c) => c.suit === suit).slice(0, 1)); // 同花顺
+    }
+    windows(3, 2, (rank) => ofRank(rank).slice(0, 2)); // 三连对
+    windows(2, 3, (rank) => ofRank(rank).slice(0, 3)); // 钢板
+    for (const [tRank, tArr] of byRank) {
+      if (tRank >= 16) continue;
+      for (const [pRank, pArr] of byRank) {
+        if (pRank === tRank || pRank >= 16) continue;
+        const need = 3 - Math.min(3, tArr.length) + 2 - Math.min(2, pArr.length);
+        if (need >= 1 && need <= total) tryPlan([...tArr.slice(0, 3), ...pArr.slice(0, 2)], need);
+      }
+    }
+    return best;
   }
 
   function buildContext(game, seat) {
@@ -151,7 +242,9 @@
       threatCards,
       unseenRank,
       known,
-      basePlan: planHand(hand, level),
+      // 两种拆法：普通的快，算上逢人配补牌的准（见 planHand）
+      fastPlan: planHand(hand, level, false),
+      basePlan: planHand(hand, level, true),
       beats: new Map(),
     };
   }
@@ -212,6 +305,23 @@
     return Math.exp(-lambda);
   }
 
+  /**
+   * 只剩几张牌（不到 4 张，炸不了）的对手压不住这手牌的把握（1 = 他们肯定压不住）。
+   * 判断“这手牌能不能拦住快走完的对手”“搭档的牌挡不挡得住”要看这个：
+   * holdFor 把别家手里的炸弹也算成威胁，一张大王都会算成守不住。
+   */
+  function holdAgainstShort(play, ctx) {
+    const info = beatInfo(play, ctx);
+    const pool = ctx.threatCards.length;
+    if (!pool || play.bomb) return 1;
+    let lambda = 0;
+    for (const o of ctx.opponents) {
+      if (o.count >= 4 || o.count < info.size) continue;
+      lambda += info.count * Math.pow(o.count / pool, info.size);
+    }
+    return lambda ? Math.exp(-lambda) : 1;
+  }
+
   function unitSure(unit, ctx) {
     const play = E.parsePlay(unit.cards, ctx.level);
     if (!play) return false;
@@ -222,14 +332,15 @@
   // ---------- 给每种出法打分 ----------
 
   /** 这个出法的底细。hold（守得住的把握）要另外算，见 startAdvise。 */
-  function evaluate(candidate, ctx) {
+  function evaluate(candidate, ctx, deep = false) {
     const ids = new Set(candidate.ids);
     const rest = ctx.hand.filter((c) => !ids.has(c.id));
-    const restPlan = rest.length ? planHand(rest, ctx.level) : { units: [], wilds: 0, hands: 0 };
+    const restPlan = rest.length ? planHand(rest, ctx.level, deep) : { units: [], wilds: 0, hands: 0 };
     const finish = rest.length === 0;
+    const base = deep ? ctx.basePlan : ctx.fastPlan;
     // 手数没变也不等于没损失：拆掉一个炸弹去凑别的牌型，手数不变，威力没了
     let bombBreak = 0;
-    for (const unit of ctx.basePlan.units) {
+    for (const unit of base.units) {
       if (!BOMB_TYPES.includes(unit.type)) continue;
       const inside = unit.cards.filter((c) => ids.has(c.id)).length;
       if (inside > 0 && inside < unit.cards.length) bombBreak += unit.type === "straightflush" ? 16 : 30;
@@ -242,7 +353,7 @@
       restPlan,
       finish,
       bombBreak,
-      delta: finish ? 0 : 1 + restPlan.hands - ctx.basePlan.hands,
+      delta: finish ? 0 : 1 + restPlan.hands - base.hands,
       hold: 0.5,
       sure: false,
       wilds: candidate.wildsUsed.length,
@@ -250,11 +361,14 @@
     };
   }
 
-  function bombCost(play, ctx, mode) {
+  function bombCost(play, ctx, mode, ev) {
     if (!play.bomb) return 0;
     let cost = play.type === "jokerbomb" ? 70 : play.type === "straightflush" ? 26 : 16 + play.cards.length * 3;
-    if (mode !== "lead" && ctx.oppMin <= 2) cost *= 0.3;
-    else if (mode !== "lead" && ctx.oppMin <= 5) cost *= 0.65;
+    // 压对手时“对手快走完了”的折扣，只在炸完以后我一手就能出完时才给。
+    // 炸完还剩两手以上的散牌，炸了只是把出牌权换来一下，拦不住他：实测这种时候不炸反而赢面大得多。
+    const finishes = !!ev && ev.restPlan && ev.restPlan.hands <= 1;
+    if (mode !== "lead" && ctx.oppMin <= 2) cost *= finishes ? 0.3 : 0.85;
+    else if (mode !== "lead" && ctx.oppMin <= 5) cost *= finishes ? 0.65 : 0.9;
     if (ctx.hand.length <= 6) cost *= 0.6;
     if (mode === "lead") cost = cost * 1.3 + 6;
     if (mode === "partner") cost *= 3;
@@ -273,7 +387,7 @@
           ? ev.wilds * 3
           : 16 + ev.wilds * 14;
     }
-    return cost + bombCost(ev.play, ctx, mode);
+    return cost + bombCost(ev.play, ctx, mode, ev);
   }
 
   /** 我领出。 */
@@ -284,11 +398,13 @@
     if (COMBO_TYPES.includes(play.type)) score += 3;
     // 肯定守得住的大牌留到最后收尾
     if (ev.sure && !play.bomb && ctx.basePlan.hands > 1) score -= 5;
-    // 对手快走完了：别送他接得上的牌
+    // 对手快走完了：别送他接得上的牌（他接不接得上只看他那几张牌，别家有没有炸弹不相干）
+    const shortHold = ev.holdShort != null ? ev.holdShort : holdAgainstShort(play, ctx);
+    // 扣多少看他接得住的把握：小牌他多半接得住，多扣；大牌他多半接不住，少扣
     for (const o of ctx.opponents) {
-      if (o.count === 1 && play.type === "single" && !ev.sure) score -= 28;
-      if (o.count === 2 && play.type === "pair" && !ev.sure) score -= 22;
-      if (!ev.sure && o.count === play.cards.length && o.count <= 6) score -= 6;
+      if (o.count === 1 && play.type === "single") score -= 30 * (1 - shortHold);
+      if (o.count === 2 && play.type === "pair") score -= 24 * (1 - shortHold);
+      if (o.count >= 4 && o.count === play.cards.length && o.count <= 6 && !ev.sure) score -= 6;
     }
     // 搭档快走完了：出他接得上的牌
     if (ctx.partnerCount === 1) score += play.type === "single" ? 14 : -6;
@@ -300,10 +416,12 @@
   function scoreFollow(ev, ctx) {
     const play = ev.play;
     if (ev.finish) return 1000;
-    // 平时用小牌压就够；对手快走完时，压上去的牌还得守得住
-    let score = 10 + play.cards.length * 1.2 + 4 * ev.hold - costOf(ev, ctx, "follow");
+    // 平时用小牌压就够；对手快走完时，压上去的牌还得守得住。
+    // 炸弹谁也压不住，可这不代表炸完以后剩下的牌守得住：炸弹本身不算“守得住”的加分。
+    const hold = play.bomb ? 0 : ev.hold;
+    let score = 10 + play.cards.length * 1.2 + 4 * hold - costOf(ev, ctx, "follow");
     if (!play.bomb) score -= play.key * 0.5;
-    if (ctx.oppMin <= 3) score += 14 + 9 * ev.hold;
+    if (ctx.oppMin <= 3) score += 14 + 9 * hold;
     return score;
   }
 
@@ -380,16 +498,192 @@
       while (g.phase === "playing" && guard++ < 400) {
         const seat = g.turn;
         if (seat === null) return 0.5;
-        const call = AI.chooseTurn(g, seat, "standard");
+        const call = AI.chooseTurnLegacy
+          ? AI.chooseTurnLegacy(g, seat, "challenge")
+          : AI.chooseTurn(g, seat, "standard");
         if (call.action === "play" && call.cards && g.play(seat, call.cards).ok) continue;
         const fallback = AI.generateCandidates(g.players[seat].hand, g.level, g.trick.lastPlay)[0];
         if (fallback && g.play(seat, fallback.ids).ok) continue;
         if (!g.pass(seat).ok) return 0.5;
       }
       const result = g.roundResult;
-      if (!result) return 0.5;
-      return result.winnerTeam === ctx.myTeam ? 1 + 0.25 * (result.upgradeBy - 1) : 0;
+      if (!result) return 0;
+      return utilityValue(result.upgradeBy, result.winnerTeam === ctx.myTeam);
     });
+  }
+
+  /**
+   * 一种分牌下，把 pool 里每种出法都算到底（和 pool 无关的后续走法两家都走最好的）。
+   * 几种出法共用一份记过的局面，算完的花销和只算一次差不多。算不完返回 null，调用方改用模拟。
+   */
+  function solveWorld(base, ctx, world, pool, cfg) {
+    const g = cloneState(base);
+    const others = [0, 1, 2, 3].filter((s) => s !== ctx.seat);
+    others.forEach((seat, i) => {
+      g.players[seat].hand = world[i].slice();
+    });
+    const st = solverState(g);
+    const memo = new Map();
+    const budget = { nodes: 0, max: SOLVE.nodes, until: now() + cfg.exactMs };
+    try {
+      return pool.map((option) => {
+        if (option.action === "play" && !g.validateSelection(ctx.seat, option.cards).ok) return utilityValue(1, false);
+        const applied =
+          option.action === "play"
+            ? applyPlay(st, ctx.seat, { ids: option.cards, play: option.play })
+            : applyPass(st, ctx.seat);
+        return applied.order
+          ? terminalValue(applied.order, ctx.myTeam)
+          : solveState(applied.st, ctx.myTeam, ctx.level, memo, budget, -Infinity, Infinity);
+      });
+    } catch (error) {
+      if (error === OVER_BUDGET) return null;
+      throw error;
+    }
+  }
+
+  // ---------- 残局算到底 ----------
+
+  // 牌很少的时候，一种分牌下后面的出法是有限的：两边都走最好的那一步，把结果直接算出来。
+  // 模拟是“按电脑的打法走一遍”，会有走错的风险；算到底没有。
+  const SOLVE = {
+    maxCards: 16, // 四家剩牌加起来不超过这么多才试
+    nodes: 25000, // 一种分牌最多看多少个局面，超了就退回模拟
+  };
+  const OVER_BUDGET = {};
+
+  /** 一局的结果，换算成 team 这一队的得分：赢了是 1 ~ 1.5，输了是 -0.5 ~ -1（双下更惨）。模拟和算到底都用这个。 */
+  function utilityValue(upgrade, won) {
+    return won ? 1 + 0.25 * (upgrade - 1) : -(0.5 + 0.25 * (upgrade - 1));
+  }
+
+  function terminalValue(order, team) {
+    const first = order[0];
+    const place = order.indexOf((first + 2) % 4) + 1;
+    const upgrade = place === 2 ? 3 : place === 3 ? 2 : 1;
+    return utilityValue(upgrade, first % 2 === team);
+  }
+
+  function nextActive(hands, from) {
+    for (let step = 1; step <= 4; step++) {
+      const s = (from + step) % 4;
+      if (hands[s].length) return s;
+    }
+    return null;
+  }
+
+  /** 把规则引擎里的局面抄成算到底用的样子（和 engine.js 的 play / pass / endTrick 一条一条对应）。 */
+  function solverState(game) {
+    const trick = game.trick;
+    let passed = 0;
+    if (trick) for (const s of trick.passesBy) passed |= 1 << s;
+    return {
+      hands: game.players.map((p) => p.hand.slice()),
+      turn: game.turn,
+      last: trick ? trick.lastPlay : null,
+      lastPlayer: trick ? trick.lastPlayer : null,
+      passed,
+      order: game.finishOrder.slice(),
+    };
+  }
+
+  // 返回 { st }（下一个局面）或 { order }（本局结束）
+  function applyPlay(st, seat, move) {
+    const ids = new Set(move.ids);
+    const hands = st.hands.map((h, i) => (i === seat ? h.filter((c) => !ids.has(c.id)) : h));
+    const order = st.order.slice();
+    if (!hands[seat].length) {
+      order.push(seat);
+      if (order.includes((seat + 2) % 4) || order.length >= 3) return { order };
+    }
+    const next = nextActive(hands, seat);
+    if (next === null) return { order };
+    return { st: { hands, turn: next, last: move.play, lastPlayer: seat, passed: 0, order } };
+  }
+
+  function applyPass(st, seat) {
+    const passed = st.passed | (1 << seat);
+    const others = [0, 1, 2, 3].filter((s) => st.hands[s].length && s !== st.lastPlayer);
+    if (others.every((s) => passed & (1 << s))) {
+      // 这一圈结束：出最后一手的人领出；他已经出完的话搭档借风，再不然下家
+      let leader = st.lastPlayer;
+      if (!st.hands[leader].length) {
+        const partner = (leader + 2) % 4;
+        leader = st.hands[partner].length ? partner : nextActive(st.hands, leader);
+      }
+      if (leader === null) return { order: st.order };
+      return { st: { hands: st.hands, turn: leader, last: null, lastPlayer: null, passed: 0, order: st.order } };
+    }
+    const next = nextActive(st.hands, seat);
+    if (next === null) return { order: st.order };
+    return { st: { hands: st.hands, turn: next, last: st.last, lastPlayer: st.lastPlayer, passed, order: st.order } };
+  }
+
+  function stateKey(st) {
+    const last = st.last;
+    return (
+      st.hands.map((h) => h.map((c) => c.id).join(",")).join("/") +
+      "|" + st.turn + "|" + st.passed + "|" + st.order.join("") +
+      "|" + (last ? last.type + ":" + last.key + ":" + last.cards.length + ":" + (last.bomb ? last.bombTier : "-") : "-") +
+      "|" + st.lastPlayer
+    );
+  }
+
+  /** 轮到 seat：能走的走法。出牌多的、点数大的排前面，容易先剪枝。 */
+  function solverMoves(st, seat, level) {
+    const list = AI.generateCandidates(st.hands[seat], level, st.last);
+    list.sort((a, b) => b.cards.length - a.cards.length || b.play.key - a.play.key);
+    if (st.last) list.push(null); // 不出
+    return list;
+  }
+
+  /**
+   * 从 st 走到本局结束，两边都走最好的一步，算出 team 这一队的得分。
+   * 看的局面超过上限就抛出 OVER_BUDGET（调用方退回模拟）。
+   */
+  function solveState(st, team, level, memo, budget, alpha, beta) {
+    if (budget.nodes++ > budget.max) throw OVER_BUDGET;
+    if ((budget.nodes & 255) === 0 && budget.until && now() > budget.until) throw OVER_BUDGET;
+    const key = stateKey(st);
+    const hit = memo.get(key);
+    if (hit !== undefined) return hit;
+    const seat = st.turn;
+    const maxing = seat % 2 === team;
+    const moves = solverMoves(st, seat, level);
+    let best = maxing ? -Infinity : Infinity;
+    let cut = false;
+    for (const move of moves) {
+      const applied = move ? applyPlay(st, seat, move) : applyPass(st, seat);
+      const value = applied.order ? terminalValue(applied.order, team) : solveState(applied.st, team, level, memo, budget, alpha, beta);
+      if (maxing) {
+        if (value > best) best = value;
+        if (best > alpha) alpha = best;
+      } else {
+        if (value < best) best = value;
+        if (best < beta) beta = best;
+      }
+      if (alpha >= beta) {
+        cut = true;
+        break;
+      }
+    }
+    // 剪掉的范围不是准确值，不记
+    if (!cut) memo.set(key, best);
+    return best;
+  }
+
+  /** 这个局面算到底：返回 team 的得分，算不完返回 null。 */
+  function solveEndgame(game, team, config = {}) {
+    const st = solverState(game);
+    const total = st.hands.reduce((n, h) => n + h.length, 0);
+    if (total > (config.maxCards || SOLVE.maxCards)) return null;
+    try {
+      const budget = { nodes: 0, max: config.nodes || SOLVE.nodes, until: config.ms ? now() + config.ms : 0 };
+      return solveState(st, team, game.level, new Map(), budget, -Infinity, Infinity);
+    } catch (error) {
+      if (error === OVER_BUDGET) return null;
+      throw error;
+    }
   }
 
   // ---------- 怎么说 ----------
@@ -512,34 +806,39 @@
       job.result = { ...finishOptions([], ctx, key, false), forcedPass: true };
       return job;
     }
-    if (ctx.partnerLeading) ctx.partnerHold = holdFor(ctx.lastPlay, ctx);
+    // 搭档的牌挡不挡得住快走完的对手：只看那几家压不压得住（他们炸不了）
+    if (ctx.partnerLeading) ctx.partnerHold = ctx.oppMin <= 3 ? holdAgainstShort(ctx.lastPlay, ctx) : holdFor(ctx.lastPlay, ctx);
     const rank = ctx.leading
       ? (ev) => scoreLead(ev, ctx)
       : ctx.partnerLeading
         ? (ev) => scoreOverPartner(ev, ctx)
         : (ev) => scoreFollow(ev, ctx);
 
-    // 第一步：先按“一半把握”粗略打分
+    // 第一步：先按“一半把握”粗略打分。这一步用普通拆法：算上逢人配补牌的那种慢，
+    // 等筛出少数几个候选再算。
     const rough = candidates.map((c) => {
-      const ev = evaluate(c, ctx);
+      const ev = evaluate(c, ctx, false);
+      ev.c = c;
       ev.score = rank(ev);
       return ev;
     });
     rough.sort((a, b) => b.score - a.score);
 
-    // 第二步：只给排在前面、有机会当选的出法细算守不守得住
-    const shortlist = !rough.length
+    // 第二步：只给排在前面、有机会当选的出法细算（准确的拆法 + 守不守得住）
+    const picked = !rough.length
       ? []
       : rough[0].score >= 1000
         ? [rough[0]]
         : rough.filter((ev, i) => i < 3 || rough[0].score - ev.score <= 14).slice(0, 24);
-    const options = [];
-    for (const ev of shortlist) {
-      ev.hold = holdFor(ev.play, ctx);
-      ev.sure = ev.hold >= 1;
-      ev.score = rank(ev);
-      options.push(ev);
-    }
+    const shortlist = picked.map((ev) => {
+      const fine = ev.score >= 1000 ? ev : evaluate(ev.c, ctx, true);
+      fine.hold = holdFor(fine.play, ctx);
+      fine.holdShort = holdAgainstShort(fine.play, ctx);
+      fine.sure = fine.hold >= 1;
+      fine.score = rank(fine);
+      return fine;
+    });
+    const options = shortlist;
     options.sort((a, b) => b.score - a.score);
 
     ctx.noCandidates = !ctx.leading && candidates.length === 0;
@@ -591,16 +890,29 @@
     const worlds = buildWorlds(ctx, cfg.worlds, hashSeed(`${key}|${ctx.hand.map((c) => c.id).join(",")}`));
     const sums = new Map(pool.map((o) => [o, 0]));
     let index = 0;
+    let startedAt = 0;
+
+    // 每算完一种分牌看一眼表：超过限时就停（慢机器上少算几种，也不卡住画面）
+    const outOfTime = () => {
+      if (!cfg.timeMs) return false;
+      if (!startedAt) startedAt = now();
+      return now() - startedAt > cfg.timeMs;
+    };
 
     job.advance = () => {
       if (job.done) return;
       const world = worlds[index];
       const seed = hashSeed(`${key}|${index}`);
+      // 剩牌很少：这一种分牌直接算到底；算不完（局面太多）就和剩牌多的时候一样模拟
+      const exact = ctx.total <= cfg.exactCards ? solveWorld(base, ctx, world, pool, cfg) : null;
       pool.forEach((option, i) => {
-        sums.set(option, sums.get(option) + rollout(base, ctx, world, option, seed + i * 104729));
+        const value = exact
+          ? exact[i]
+          : rollout(base, ctx, world, option, seed + i * 104729);
+        sums.set(option, sums.get(option) + value);
       });
       index++;
-      if (index >= worlds.length) {
+      if (index >= worlds.length || outOfTime()) {
         pool.forEach((option) => {
           option.simulated = true;
           option.win = sums.get(option) / worlds.length;
@@ -621,10 +933,13 @@
       list = [{ action: "pass", cards: [], play: null, score: 0, reason: "现在只能不出" }];
     } else if (best.action === "play" && (best.finish || best.chain)) {
       list = [best]; // 一步出完、稳赢：没有别的方案
+    } else if (simulated) {
+      // 做过模拟的出法之间才可比：模拟出来的赢面（乘 1000）加在原来的分数上，
+      // 没轮到模拟的那几个分数不可比，不能混在一起排。
+      const rated = options.filter((o) => o.simulated);
+      list = rated.filter((o) => rated[0].score - o.score <= 150).slice(0, 3);
     } else {
-      const margin = simulated ? 150 : 18;
-      list = options.filter((o) => best.score - o.score <= margin && (!simulated || o.simulated));
-      list = list.slice(0, 3);
+      list = options.filter((o) => best.score - o.score <= 18).slice(0, 3);
       const passOption = options.find((o) => o.action === "pass");
       if (ctx.canPass && passOption && !list.includes(passOption)) list.push(passOption);
     }
@@ -635,6 +950,57 @@
     return { key, leading: ctx.leading, simulated, options: list };
   }
 
+  /** 推算结果变成和 ai.js 里一样的出牌决定；算不出来就返回 null（那边会退回简单打法）。 */
+  function toDecision(result, game, seat) {
+    if (!result || !result.options || !result.options.length) return null;
+    const option = result.options[0];
+    if (option.action === "pass") {
+      // 领出的时候不能不出
+      const trick = game.trick;
+      if (!trick || !trick.lastPlay || trick.lastPlayer === seat) return null;
+      return { action: "pass", reason: option.reason };
+    }
+    return { action: "play", cards: option.cards, play: option.play, reason: option.reason };
+  }
+
+  /**
+   * 电脑玩家用：按难度给算力，一次算完。
+   * 返回 { action, cards, play } 或 { action: "pass" }，和 ai.js 的 chooseTurn 同一种样子。
+   */
+  function decide(game, seat, difficulty = "standard") {
+    const job = startDecide(game, seat, difficulty);
+    while (!job.done) job.advance();
+    return job.decision;
+  }
+
+  /**
+   * 电脑玩家用：可以分几小段算。返回 { done, decision, advance }，
+   * advance() 每次算几毫秒；done 为 true 时 decision 是最终决定（可能是 null）。
+   */
+  function startDecide(game, seat, difficulty = "standard") {
+    // 难度名，或者直接给一份配置（调参、对比测试用）
+    const cfg = typeof difficulty === "string" ? LEVELS[difficulty] || LEVELS.standard : { ...DEFAULTS, ...difficulty };
+    const job = startAdvise(game, seat, cfg);
+    const out = { done: false, decision: null, advance: null };
+    const settle = () => {
+      out.done = true;
+      out.decision = toDecision(job.result, game, seat);
+    };
+    if (job.done) {
+      settle();
+      return out;
+    }
+    out.advance = () => {
+      if (out.done) return;
+      const since = now();
+      do {
+        job.advance();
+      } while (!job.done && now() - since < 6);
+      if (job.done) settle();
+    };
+    return out;
+  }
+
   /** 一次算完（测试和不方便分步的地方用）。 */
   function advise(game, seat, config = {}) {
     const job = startAdvise(game, seat, config);
@@ -642,5 +1008,5 @@
     return job.result;
   }
 
-  return { DEFAULTS, advise, startAdvise, buildContext, planHand, holdFor };
+  return { DEFAULTS, LEVELS, advise, startAdvise, decide, startDecide, buildContext, planHand, holdFor, solveEndgame };
 });

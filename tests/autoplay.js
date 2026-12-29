@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-/* 四 AI 自动对局压力测试：从 2 打到过 A，检查非法操作与流程卡死。 */
+/* 四 AI 自动对局压力测试：从 2 打到过 A，检查非法操作与流程卡死。
+   运行：node tests/autoplay.js [休闲档的场数，默认 40]（标准和挑战档各打它的三成） */
 const path = require("path");
 const E = require(path.join(__dirname, "../src/web/js/engine.js"));
 const AI = require(path.join(__dirname, "../src/web/js/ai.js"));
@@ -119,12 +120,15 @@ function runMatch(seed, difficulty, log = false) {
 
 function main() {
   const seeds = Number(process.argv[2] || 40);
+  // 标准和挑战档的电脑要盘算，一场要算好几秒：压力测试少打几场，够看出非法操作和卡死就行
+  const counts = { easy: seeds, standard: Math.max(4, Math.round(seeds * 0.3)), challenge: Math.max(4, Math.round(seeds * 0.3)) };
   const difficulties = ["easy", "standard", "challenge"];
   let failures = 0;
   const stats = { hands: 0, plays: 0, total: 0 };
   const summary = [];
   for (let i = 0; i < seeds; i++) {
     for (const difficulty of difficulties) {
+      if (i >= counts[difficulty]) continue;
       const seed = 1000 + i;
       const result = runMatch(seed, difficulty);
       summary.push(result);

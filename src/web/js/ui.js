@@ -19,9 +19,9 @@
   const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
 
   const DIFFICULTY_NOTES = {
-    easy: "电脑会偶尔失误 · 适合熟悉牌型",
-    standard: "会配合、会控牌 · 推荐的牌桌强度",
-    challenge: "精于记牌与残局压制 · 认真较量",
+    easy: "简单直接，偶尔失误 · 适合熟悉牌型",
+    standard: "会拆手数、会算残局 · 推荐的牌桌强度",
+    challenge: "残局算得更多、更深 · 认真较量",
   };
   const DIFFICULTY_NAMES = { easy: "休闲", standard: "标准", challenge: "挑战" };
   const TEAM_NAMES = ["南北队", "东西队"];
@@ -2568,21 +2568,37 @@
     const seat = game.turn;
     if (seat == null || !game.players[seat]) return;
     if (game.players[seat].isHuman && !state.autoPlaying) return;
-    const decision = AI.chooseTurn(game, seat, state.difficulty);
+    // 标准和挑战档的电脑要盘算（拆手数、残局模拟），一次算完会卡住画面：
+    // 分成小段，一边等“思考时间”一边算，两样都好了再出牌。
+    const turn = AI.startTurn(game, seat, state.difficulty);
     const token = ++state.aiToken;
     const speedScale = state.settings.speed === "fast" ? 0.45 : state.settings.speed === "slow" ? 1.65 : 1;
-    const delay = Math.max(
-      220,
-      Math.min(2600, Math.round((decision.thinkMs || 760) * speedScale))
-    );
-    state.aiTimer = setTimeout(() => {
-      if (token !== state.aiToken) return;
+    const think = turn.done && turn.decision ? turn.decision.thinkMs : AI.thinkingDelay(state.difficulty);
+    const delay = Math.max(220, Math.min(2600, Math.round((think || 760) * speedScale)));
+    let timeUp = false;
+    let fired = false;
+    const go = () => {
+      if (fired || !timeUp || !turn.done) return;
+      fired = true;
       const g = state.game;
       if (!g || g !== game || state.screen !== "game") return;
       if (g.phase !== "playing" || g.turn !== seat) return;
       if (state.paused) return;
-      applyAIMove(seat, decision);
+      applyAIMove(seat, turn.decision);
+    };
+    state.aiTimer = setTimeout(() => {
+      if (token !== state.aiToken) return;
+      timeUp = true;
+      go();
     }, delay);
+    if (!turn.advance) return;
+    const pump = () => {
+      if (token !== state.aiToken || fired) return;
+      turn.advance();
+      if (turn.done) go();
+      else setTimeout(pump, 16);
+    };
+    setTimeout(pump, 0);
   }
 
   function applyAIMove(seat, decision) {
