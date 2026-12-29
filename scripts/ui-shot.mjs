@@ -13,6 +13,7 @@
  *   拍同样四种尺寸的牌桌 → 摆出一局“已经是 A、这一局打对方的级别、赢了”的结算，
  *   检查结算上有没有说清楚为什么整场没结束（没说清楚就非零退出），四种尺寸各拍一张 →
  *   点“继续下一局”，检查下一局轮到我方打 A → 摆一局“打自己的 A 赢了”，检查整场结束 →
+ *   手机横屏尺寸下右上角「托管」「同花顺」的文字要居中；开托管 → 回首页 → 继续，托管要还在 →
  *   期间记录 console error / pageerror，有 JS 报错就非零退出。
  *
  * 用法示例：
@@ -1002,9 +1003,61 @@ async function runSmoke(ctx) {
   for (const [width, height] of ctx.sizes) {
     await setViewport(ctx, width, height);
     await captureScreenshot(ctx, `game-${width}x${height}`, "game");
+    // 手机横屏那一套样式把右上角的按钮改成了弹性布局：文字必须还在正中
+    if (height <= 520 && width <= 1000) {
+      const gaps = await evaluateJson(
+        ctx,
+        `(() => ["game-auto-btn", "flush-btn"].map((id) => {
+          const el = document.getElementById(id);
+          if (!el || !el.offsetParent) return null;
+          const box = el.getBoundingClientRect();
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          const text = range.getBoundingClientRect();
+          return { id, dx: (text.left - box.left) - (box.right - text.right), dy: (text.top - box.top) - (box.bottom - text.bottom) };
+        }).filter(Boolean))()`
+      );
+      for (const gap of gaps || []) {
+        const off = Math.max(Math.abs(gap.dx), Math.abs(gap.dy));
+        if (off > 1.5) ctx.checkFailures.push(`${width}x${height} 右上角「#${gap.id}」的文字没有居中：左右差 ${gap.dx.toFixed(1)}px，上下差 ${gap.dy.toFixed(1)}px`);
+      }
+    }
   }
 
+  await setViewport(ctx, ctx.base.width, ctx.base.height);
+  await checkAutoPlayPersists(ctx);
   await checkLevelASettlement(ctx);
+}
+
+/* 托管开了就一直是开的：回首页再“继续”，也该接着托管（用户反馈过：托管只管当局）。 */
+async function checkAutoPlayPersists(ctx) {
+  const { opts } = ctx;
+  if (!(await evaluateJson(ctx, "!!window.__gd && !!window.__gdState"))) {
+    ctx.warnings.push("没有 window.__gdState 调试入口，跳过“托管跨局”检查（仅记录）");
+    return;
+  }
+  console.log("[smoke] 检查托管能不能跟着存档走…");
+  const isAuto = () => evaluateJson(ctx, "!!window.__gdState.autoPlaying");
+  await clickSelector(ctx, "#game-auto-btn");
+  await waitForJs(ctx, "window.__gdState.autoPlaying === true", "点「托管」后进入托管", opts.timeout);
+  const saved = await evaluateJson(ctx, "!!(window.__gdState.resumeInfo && window.__gdState.resumeInfo.ui && window.__gdState.resumeInfo.ui.autoPlaying)");
+  if (!saved) ctx.checkFailures.push("开着托管时，存档里没有记下托管状态");
+  const label = await evaluateJson(ctx, 'document.querySelector("#game-auto-btn")?.textContent || ""');
+  if (label !== "取消托管") ctx.checkFailures.push(`托管以后右上角按钮应该写「取消托管」，现在写的是「${label}」`);
+
+  await clickSelector(ctx, "#game-menu-btn");
+  await clickSelector(ctx, "#menu-home-btn");
+  await waitForJs(ctx, 'document.querySelector("#screen-home")?.classList.contains("is-active")', "回到首页", opts.timeout);
+  await waitForJs(ctx, '!document.querySelector("#resume-btn")?.closest("[hidden]")', "首页出现「继续」", opts.timeout);
+  if (await isAuto()) ctx.checkFailures.push("回到首页以后托管应该先关掉（首页上没有牌桌）");
+  await clickSelector(ctx, "#resume-btn");
+  await waitForJs(ctx, 'document.querySelector("#screen-game")?.classList.contains("is-active")', "继续牌局", opts.timeout);
+  if (!(await isAuto())) ctx.checkFailures.push("「继续」上一局以后托管没有恢复");
+  else console.log("  ✓ 托管 → 回首页 → 继续：托管还在");
+
+  // 检查完关掉，后面的检查按“自己打”来进行
+  if (await isAuto()) await clickSelector(ctx, "#game-auto-btn");
+  await waitForJs(ctx, "window.__gdState.autoPlaying === false", "取消托管", opts.timeout);
 }
 
 /* 到 A 以后的结算。用户实际遇到过的情况：已经是 A，这一局打的是对方的 7，结果赢了（双下）。

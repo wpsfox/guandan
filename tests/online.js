@@ -6,6 +6,7 @@
    5. 没人在线时牌桌停下来等；很久没人回来，或者最后一个人走了，牌桌回到大厅
    6. 掉线判定的余量；锁屏、切到别的 App 算“暂离”，回来就恢复；电脑接手前多等几秒
    7. 牌局记录里写明每一手是不是压着别人出的
+   8. 托管要跨局：一局打完不用自己点“继续下一局”；整场打完了不替人开新的一场
    运行：node tests/online.js */
 "use strict";
 const path = require("path");
@@ -640,5 +641,66 @@ console.log("牌局记录……");
 }
 
 sectionDone("牌局记录");
+
+/* ---------- 8. 托管跨局 ---------- */
+console.log("托管跨局……");
+{
+  const { table, clock } = newTable(77);
+  const a = table.join({ name: "甲" });
+  const b = table.join({ name: "乙" });
+  table.addBot();
+  table.addBot();
+  table.act(a.id, { type: "start" });
+  check(table.act(a.id, { type: "auto", value: true }).ok, "甲托管");
+  let guard = 0;
+  while (table.stage === "playing" && guard++ < 20000) stepGame(table, clock, [a, b], 300);
+  check(table.stage === "roundOver", `打到本局结束：${table.stage}`);
+  const hand = table.game.handNumber;
+
+  // 乙没托管也没点准备：甲一个人托管、结算停够了时间，也不能越过乙
+  advanceWatching(table, clock, [a, b], T.AUTO_SETTLE + 2000);
+  check(table.stage === "roundOver" && table.game.handNumber === hand, "还有人没准备，不能发下一局");
+  let ready = table.view(b.id).room.ready;
+  check(ready.seats.includes(0) && ready.done === 1 && ready.needed === 2, "托管的人在别人看到的数据里算“已准备”");
+  check(table.view(a.id).me.auto === true, "自己看得到在托管");
+
+  // 结算时取消托管：就变回要自己点“继续下一局”
+  table.act(a.id, { type: "auto", value: false });
+  ready = table.view(b.id).room.ready;
+  check(!ready.seats.includes(0) && ready.done === 0, "取消托管以后不算已准备");
+  table.act(a.id, { type: "auto", value: true });
+
+  // 乙也点托管：两个人都托管，马上发下一局（结算已经停够了时间）
+  table.act(b.id, { type: "auto", value: true });
+  advanceWatching(table, clock, [a, b], 1500);
+  check(table.stage === "playing" && table.game.handNumber === hand + 1, "都托管了：不用任何人点，自动进入下一局");
+  check(table.seatOf(a.id).auto === true && table.seatOf(b.id).auto === true, "托管状态带进了下一局");
+
+  // 这一局打完谁都不点：结算停够一会儿就自动再发下一局（两个人都托管，只在线看着）
+  guard = 0;
+  while (table.stage === "playing" && guard++ < 20000) advanceWatching(table, clock, [a, b], 300, 300);
+  check(table.stage === "roundOver", `又打到一局结束：${table.stage}`);
+  advanceWatching(table, clock, [a, b], T.AUTO_SETTLE - 800);
+  check(table.stage === "roundOver", "结算画面至少停一会儿，让人看清这一局的结果");
+  advanceWatching(table, clock, [a, b], 2000);
+  check(table.stage === "playing" && table.game.handNumber === hand + 2, "都托管：停够时间自动发下一局");
+
+  // 一直托管打到整场结束：不能替人开新的一场，要有人点“再来一场”
+  const match = table.matchId;
+  guard = 0;
+  while (table.stage !== "matchOver" && guard++ < 200000) advanceWatching(table, clock, [a, b], 300, 300);
+  check(table.stage === "matchOver", `托管着一直打，应该打到整场结束：${table.stage}（第 ${guard} 步）`);
+  advanceWatching(table, clock, [a, b], T.AUTO_SETTLE + 3000);
+  check(table.stage === "matchOver" && table.matchId === match, "整场打完不替人开新的一场");
+  table.act(a.id, { type: "ready" });
+  advanceWatching(table, clock, [a, b], 1500);
+  check(table.stage === "matchOver" && table.matchId === match, "一个人点了还不够，另一个人托管也不算");
+  table.act(b.id, { type: "ready" });
+  advanceWatching(table, clock, [a, b], 1500);
+  check(table.stage === "playing" && table.matchId !== match, "两个人都点了才开新的一场");
+  check(table.seatOf(a.id).auto === true && table.seatOf(b.id).auto === true, "新的一场接着托管");
+}
+
+sectionDone("托管跨局");
 console.log(failed ? `失败 ${failed} 项` : "全部通过");
 process.exit(failed ? 1 : 0);

@@ -29,6 +29,7 @@
   const AUTO_GRACE = 1500; // 托管后，电脑多久接手
   const OFFLINE_GRACE = 4000; // 掉线、暂离后，电脑多久接手（多给几秒，让人来得及回来）
   const READY_TIMEOUT = 45000; // 结算画面最多停多久
+  const AUTO_SETTLE = 3500; // 托管的人不用点“继续下一局”：结算画面停这么久就发下一局
   const IDLE_TIMEOUT = 2000; // 结算时坐着的真人都掉线了、只有等座位的人在：停多久就发下一局
   const EMPTY_TIMEOUT = 60 * 60 * 1000; // 一个人都没有这么久，这一场就算散了
   const LOG_KEEP = 70; // 推给玩家的牌局记录只留最近这么多条
@@ -784,13 +785,24 @@
     }
 
     /**
+     * 结算画面上这个真人算不算“准备好了”：自己点过，或者正在托管。
+     * 托管要跨局：这一局打完了电脑接着替他打下一局，不用他自己来点“继续下一局”。
+     * 只限一局结束、下一局接着打；整场打完了要人自己点「再来一场」，不替他开新的一场。
+     * 结算画面至少停一会儿（AUTO_SETTLE），让人看清这一局的结果。
+     */
+    isReady(seat, now) {
+      if (this.ready.has(seat.id)) return true;
+      return this.stage === "roundOver" && !!seat.auto && now - this.stageAt >= AUTO_SETTLE;
+    }
+
+    /**
      * 结算画面能不能进入下一步：该准备的真人都准备好了，或者等够了时间。
      * 坐着的真人都掉线了、只有等座位的人在线：也发下一局，好让他坐下。
      */
     canAdvance(now) {
       const need = this.humans().filter((seat) => seat.connected);
       if (!need.length) return this.attended() && now - this.stageAt >= IDLE_TIMEOUT;
-      if (need.every((seat) => this.ready.has(seat.id))) return true;
+      if (need.every((seat) => this.isReady(seat, now))) return true;
       return now - this.stageAt >= READY_TIMEOUT;
     }
 
@@ -840,9 +852,12 @@
         })),
         waiting: this.waiting.map((entry) => ({ name: entry.name, connected: entry.connected })),
         ready: {
-          seats: this.seats.filter((seat) => seat.kind === "human" && this.ready.has(seat.id)).map((seat) => seat.seat),
+          // 托管的人在下一局里算“已准备”（他的按钮显示“已准备”，别人看到的进度也把他算进去）
+          seats: this.seats
+            .filter((seat) => seat.kind === "human" && (this.ready.has(seat.id) || (this.stage === "roundOver" && seat.auto)))
+            .map((seat) => seat.seat),
           needed: needed.length,
-          done: needed.filter((seat) => this.ready.has(seat.id)).length,
+          done: needed.filter((seat) => this.ready.has(seat.id) || (this.stage === "roundOver" && seat.auto)).length,
           secondsLeft: Math.max(0, Math.ceil((READY_TIMEOUT - (this.now() - this.stageAt)) / 1000)),
         },
         started: this.stage !== "lobby",
@@ -966,5 +981,5 @@
     }
   }
 
-  return { Table, roomCode, cleanName, DEAD_MS, AWAY_GRACE, READY_TIMEOUT };
+  return { Table, roomCode, cleanName, DEAD_MS, AWAY_GRACE, READY_TIMEOUT, AUTO_SETTLE };
 });

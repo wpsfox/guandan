@@ -300,7 +300,7 @@
     autoPassTimer: null,
     autoPassToken: 0,
     paused: false,
-    autoPlaying: false, // 单机托管：让电脑替自己打
+    autoPlaying: false, // 单机托管：让电脑替自己打。开了就一直开着，直到自己取消：换局、再来一场、关掉再继续都不变
     uiFocus: null,
     focusActive: false,
     tutorialOpen: false,
@@ -335,6 +335,12 @@
     handStackZ: null, // 立体理牌：牌 id → 基础 z-index（右边一列压住左边一列）
     actionEcho: null, // 刚出完牌/不出：按钮行先别消失，把刚才的牌型留在上面显示一会儿
   };
+
+  // 触屏（手机、平板）上没有“悬停”，点完「出牌」「不出」按钮行直接收起，不留“已出 · 对子”那一会儿：
+  // 小屏幕上整行先变暗再消失，看着像闪了一下。有鼠标的设备照旧留着（见 setActionEcho）。
+  const TOUCH_ONLY = !!(
+    typeof window !== "undefined" && window.matchMedia && window.matchMedia("(hover: none), (pointer: coarse)").matches
+  );
 
   function escapeHTML(value) {
     return String(value == null ? "" : value)
@@ -899,6 +905,7 @@
           avatars: state.avatars.slice(),
           flushIds: Array.from(state.flushIds),
           tributeSeen: state.tributeSeen ? { ...state.tributeSeen } : null,
+          autoPlaying: !!state.autoPlaying,
         },
         summary: {
           handNumber: game.handNumber,
@@ -989,6 +996,8 @@
     state.flushIds = new Set(Array.isArray(saved.ui?.flushIds) ? saved.ui.flushIds : []);
     const seenTribute = saved.ui?.tributeSeen;
     state.tributeSeen = seenTribute && typeof seenTribute === "object" ? { ...seenTribute } : null;
+    // 托管也跟着存档走：关掉应用再回来接着打，电脑接着替我打，不用再点一次
+    state.autoPlaying = !!saved.ui?.autoPlaying;
     applySortToHumanHand();
     const savedAvatars = Array.isArray(saved.ui?.avatars) ? saved.ui.avatars : null;
     if (savedAvatars && savedAvatars.length === 4 && savedAvatars.every((index) => AVATARS[index])) {
@@ -1003,6 +1012,7 @@
     showScreen("game");
     renderGame();
     refreshResumeCard();
+    syncAutoButton();
     if (game.phase === "tribute") {
       showTribute();
     } else if (game.phase === "roundEnd") {
@@ -1072,7 +1082,6 @@
     closeTutorial(true);
     configureHumanSeats();
     state.beginner = !!beginner;
-    state.autoPlaying = false;
     state.selected.clear();
     state.hintIds.clear();
     state.flushIds.clear();
@@ -1091,6 +1100,8 @@
     // 调试与自动化测试入口（不影响正常游玩）
     window.__gd = state.game;
     window.__gdState = state;
+    // 「再来一场」「重新开局」是接着打，托管不关；从首页新开的局，回首页时已经关了
+    syncAutoButton();
     applySortToHumanHand();
     const firstHuman = state.humanSeats.includes(state.game.turn) ? state.game.turn : state.humanSeats[0];
     state.viewSeat = firstHuman;
@@ -2193,6 +2204,7 @@
   /* ============================ 玩家操作 ============================ */
 
   function setActionEcho(label, ms = 1500) {
+    if (TOUCH_ONLY) return;
     state.actionEcho = { label, until: performance.now() + ms };
   }
 
@@ -3267,7 +3279,7 @@
     const game = state.game;
     if (!game || !game.roundResult) return;
     state.paused = true;
-    if (!Online.inGame) state.autoPlaying = false;
+    // 整场打完托管也不关：点「再来一场」时电脑接着替我打。回首页才关。
     if (!Online.inGame) clearSavedGame(); // 联机时别把单机的存档删了
     const result = game.roundResult;
     const overlay = $("#match-overlay");
@@ -3329,8 +3341,9 @@
     clearTimeout(state.autoPassTimer);
     state.autoPassToken++;
     state.aiToken++;
-    state.autoPlaying = false;
+    // 先存档再关：回到首页时托管是关的，但存档里记着刚才开着，下次「继续」时接着托管
     if (state.game && !wasOnline) saveGame();
+    state.autoPlaying = false;
     state.paused = false;
     state.game = null;
     state.selected.clear();
