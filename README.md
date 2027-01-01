@@ -127,6 +127,7 @@ node tests/autoplay.js            # 四个电脑玩家打满 120 场，检查非
 node tests/regressions.js         # 规则和电脑决策的定点回归
 node tests/hint.js                # 出牌提示（约半分钟）
 node tests/ai-strength.js         # 新旧电脑打法配对对比：同样的牌各打一遍（默认 150 副，约几分钟）
+node tests/ai-compare.js          # 工作区的电脑打法对 HEAD 的打法配对对比，调参数用（默认 150 副；GD_NEW_CFG 给新参数）
 node tests/online.js              # 联机牌桌
 node tests/server.js              # Node 服务器（要一分多钟）
 node tests/net.js                 # 断线重连

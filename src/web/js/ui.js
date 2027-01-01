@@ -2108,14 +2108,20 @@
     return "";
   }
 
+  /** 同一组牌的两种出法里，一种严格比另一种强（炸弹对普通牌，或者同一种牌型点数更大）：弱的那种没人会故意选。 */
+  function dominates(a, b) {
+    if (a.bomb !== b.bomb) return a.bomb;
+    return a.type === b.type && a.key > b.key;
+  }
+
   /** 当前选牌能不能出、是什么牌型；结果显示在「出牌」按钮上。 */
   function selectionInfo() {
     const game = state.game;
     const cards = selectedCards();
     if (!cards.length) return { count: 0 };
     const lastPlay = game.trick?.lastPlay;
-    const options = E.playOptions(cards, game.level, lastPlay);
-    if (!options.length) {
+    const all = E.playOptions(cards, game.level, lastPlay);
+    if (!all.length) {
       const legal = lastPlay && E.parsePlay(cards, game.level);
       return {
         count: cards.length,
@@ -2124,6 +2130,9 @@
           wildSelectionTip(cards, game.level) || "这不是合法牌型",
       };
     }
+    // 同花顺也能当顺子出。下拉框里不再列这种严格更弱的出法：以前手一滑选成“顺子”，
+    // 一手同花顺就真的当普通顺子打出去了（语音报“顺子”，也没有炸弹的动静）。
+    const options = all.filter((play, i) => !all.some((other, j) => j !== i && dominates(other, play)));
     const key = `${game.__match}:${game.handNumber}:${game.actionSeq}:${cards.map((card) => card.id).sort().join(",")}`;
     const play = (state.interpretation?.key === key &&
       options.find((candidate) => E.playOptionId(candidate) === state.interpretation.id)) || options[0];

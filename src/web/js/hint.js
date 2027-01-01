@@ -6,7 +6,8 @@
    1. 先把手里的牌拆成最少的几手（见 hand.js；逢人配能补上的连牌也算），出牌尽量不拆散组合；
    2. 数一数没见过的牌里还有哪些能压住某一手，估出这一手守得住的把握；
    3. 牌少时，把没见过的牌按各种分法分给另外三家，各自模拟到本局结束，
-      比较每种出法最后赢的机会。
+      比较每种出法最后赢的机会；
+   4. 领出时出小留大（大牌、炸弹留在手里更值钱）；炸弹只在炸完能走、或者对手快走完时才出。
    同一个局面每次给出的建议相同；连按提示可以在几个方案之间切换。
    电脑玩家按难度给算力（见 LEVELS），并且限时：慢机器上少模拟几种，不卡住画面。
    ========================================================= */
@@ -35,12 +36,29 @@
     timeMs: 0, // 模拟最多花多少毫秒（0 = 不限）
     exactCards: 12, // 四家剩牌加起来不超过这么多时，每种分牌不算到底不算完
     exactMs: 8, // 一种分牌算到底最多花这么久，超了这种分牌改用模拟
+    holdFix: true, // 数同花顺的威胁时连花色一起数（关掉 = 旧算法，只做对比测试用）
+    restWeight: 12, // 领出时“出小留大”值多少分：大牌、炸弹出掉比小牌出掉亏得多（只在领出时算，见 restBonus）
+    bombSense: true, // 炸完出不去、又没人快走完的炸弹不考虑（关掉 = 旧规则）
+    shrink: 30, // 模拟的分牌种数不到这个数时，模拟结果按比例打折（越小越信模拟）
+    // 压对手时“不出”的基础分。原来是 3，实测太保守：对手领出小牌，能压也常“先留着牌”，
+    // 一手手让人家跑。配对对比（挑战档，各 120 局，对旧打法）：3 → 50.8%，-3 → 63%，-8 → 68%，-12 → 70%，-16 → 73%，-20 → 71%。
+    // 只管压对手；接搭档的牌另有一套分（partnerPassBase），那个调低反而更差。
+    passBase: -16,
+    deltaCost: 14, // 压牌要多出一手时，每一手扣多少分（越小越愿意拆开组合去压；14 = 原来的调法）
+    partnerPassBase: 24, // 搭档的牌在桌面上时“不出”的基础分（越小越爱接搭档的牌；24 = 原来的调法）
+    followHoldW: 4, // 压牌时“压上去守不守得住”值多少分（4 = 原来的调法）
+    // 拆一个炸弹 / 同花顺去凑别的牌型扣多少分。原来是 30 / 16，那是按“不出 = 3 分”配的；不出调低以后，
+    // 电脑会为了压一个顺子去拆炸弹。配对对比（挑战档，各 120 局）：30 → 73%，60 → 75%，80 → 78%，100 → 78%。
+    bombBreak: 80,
+    sfBreak: 40,
   };
 
   // 电脑玩家各档的算力。标准少算一点，挑战算到底；休闲档不用这一套（见 ai.js）。
+  // 分牌种数和限时：实测标准原来 16 种 / 16 毫秒只够跑 13 种，挑战 48 种 / 45 毫秒只够跑 26 种；
+  // 加大以后（32 / 45、96 / 120）每步多花几毫秒，界面里是分小段算的，不卡。
   const LEVELS = {
-    standard: { simulate: true, simTotal: 30, simHand: 9, worlds: 16, options: 6, timeMs: 16, exactCards: 10, exactMs: 5 },
-    challenge: { simulate: true, simTotal: 46, simHand: 16, worlds: 48, options: 7, timeMs: 45, exactCards: 12, exactMs: 8 },
+    standard: { simulate: true, simTotal: 30, simHand: 9, worlds: 32, options: 6, timeMs: 45, exactCards: 10, exactMs: 5 },
+    challenge: { simulate: true, simTotal: 46, simHand: 16, worlds: 96, options: 7, timeMs: 120, exactCards: 12, exactMs: 8 },
   };
 
   const now =
@@ -206,7 +224,16 @@
     // 搭档不会来压我：已经知道在搭档手里的牌不算威胁
     const threatCards = unseen.filter((c) => !known[partnerSeat].has(c.id));
     const unseenRank = new Map();
-    for (const card of threatCards) unseenRank.set(card.rank, (unseenRank.get(card.rank) || 0) + 1);
+    const unseenSuitRank = new Map();
+    let unseenWild = 0;
+    for (const card of threatCards) {
+      if (E.isWild(card, level)) unseenWild++;
+      else {
+        unseenRank.set(card.rank, (unseenRank.get(card.rank) || 0) + 1);
+        const exact = `${card.suit}|${card.rank}`;
+        unseenSuitRank.set(exact, (unseenSuitRank.get(exact) || 0) + 1);
+      }
+    }
 
     const opponents = [];
     for (const p of players) {
@@ -241,6 +268,10 @@
       unseen,
       threatCards,
       unseenRank,
+      unseenSuitRank,
+      unseenWild,
+      holdFix: true, // startAdvise 会按配置改
+      cfg: DEFAULTS,
       known,
       // 两种拆法：普通的快，算上逢人配补牌的准（见 planHand）
       fastPlan: planHand(hand, level, false),
@@ -251,16 +282,34 @@
 
   // ---------- 这手牌守不守得住 ----------
 
-  /** 同样点数搭配的牌，在没见过的牌里有几种拿法。 */
-  function multiplicity(cards, ctx) {
+  /**
+   * 同样点数搭配的牌，在没见过的牌里有几种拿法。
+   * 同花顺要连花色一起对上（只看点数的话，一手同花顺会被算成上百种）；
+   * 用到的逢人配算没见过的那几张。关掉 holdFix 就是原来的算法，只做对比测试用。
+   */
+  function multiplicity(cards, ctx, suited = false) {
     const used = new Map();
+    let wilds = 0;
     for (const card of cards) {
-      if (E.isWild(card, ctx.level)) continue;
-      used.set(card.rank, (used.get(card.rank) || 0) + 1);
+      if (E.isWild(card, ctx.level)) {
+        wilds++;
+        continue;
+      }
+      const key = suited ? `${card.suit}|${card.rank}` : card.rank;
+      used.set(key, (used.get(key) || 0) + 1);
     }
+    const pool = suited ? ctx.unseenSuitRank : ctx.unseenRank;
     let n = 1;
-    for (const [rank, k] of used) n *= combinations(ctx.unseenRank.get(rank) || 0, k);
+    for (const [key, k] of used) n *= combinations(pool.get(key) || 0, k);
+    if (ctx.holdFix) n *= combinations(ctx.unseenWild, wilds);
     return n;
+  }
+
+  /** 对手从 pool 张没见过的牌里拿着 count 张，恰好包含某 size 张特定牌的概率。 */
+  function contains(pool, count, size) {
+    let p = 1;
+    for (let i = 0; i < size; i++) p *= (count - i) / (pool - i);
+    return Math.max(0, p);
   }
 
   /**
@@ -276,7 +325,7 @@
     let bombs = 0;
     let bombSize = 99;
     for (const item of list) {
-      const n = multiplicity(item.cards, ctx);
+      const n = multiplicity(item.cards, ctx, item.play.type === "straightflush");
       if (play.bomb || item.play.bomb) {
         bombSize = Math.min(bombSize, item.cards.length);
         if (play.bomb) count += n;
@@ -298,11 +347,15 @@
     if (!pool) return 1;
     let lambda = 0;
     for (const o of ctx.opponents) {
-      const q = o.count / pool;
-      if (o.count >= info.size) lambda += info.count * Math.pow(q, info.size);
-      if (info.bombs && o.count >= info.bombSize) lambda += info.bombs * Math.pow(q, info.bombSize);
+      if (o.count >= info.size) lambda += info.count * chance(pool, o.count, info.size, ctx);
+      if (info.bombs && o.count >= info.bombSize) lambda += info.bombs * chance(pool, o.count, info.bombSize, ctx);
     }
     return Math.exp(-lambda);
+  }
+
+  /** 某几种特定组合落在对手手里的机会：按“恰好包含”算；关掉 holdFix 用旧的（张数比例的 size 次方）。 */
+  function chance(pool, count, size, ctx) {
+    return ctx.holdFix ? contains(pool, count, size) : Math.pow(count / pool, size);
   }
 
   /**
@@ -317,7 +370,7 @@
     let lambda = 0;
     for (const o of ctx.opponents) {
       if (o.count >= 4 || o.count < info.size) continue;
-      lambda += info.count * Math.pow(o.count / pool, info.size);
+      lambda += info.count * chance(pool, o.count, info.size, ctx);
     }
     return lambda ? Math.exp(-lambda) : 1;
   }
@@ -329,9 +382,37 @@
     return !info.count && !info.bombs;
   }
 
+  function unitIsBomb(unit, level) {
+    const play = E.parsePlay(unit.cards, level);
+    return !!play && play.bomb;
+  }
+
+  /**
+   * 留在手里的一手牌有多好走（0 ~ 1）：炸弹最高，小单张最低。
+   * 一半看它领出去守不守得住，一半看它跟牌时接不接得上——
+   * 单张、对子、三张点数越大越容易找到机会出；顺子这些组合只有别人出同一种牌型时才跟得上。
+   */
+  function unitValue(unit, ctx) {
+    const play = E.parsePlay(unit.cards, ctx.level);
+    if (!play) return 0.5;
+    if (play.bomb) return 1;
+    const simple = ["single", "pair", "triple"].includes(play.type);
+    const follow = simple
+      ? (Math.max(0, E.rankPower(play.mainRank, ctx.level)) - 2) / 15
+      : 0.35 + (0.25 * play.key) / 14;
+    return 0.5 * holdFor(play, ctx) + 0.5 * follow;
+  }
+
+  /** 出完这手，剩下的牌好不好走：每一手的 value 加起来。出小留大——大牌、炸弹留在手里更值钱。 */
+  function restQuality(restPlan, ctx) {
+    let value = restPlan.wilds * 0.9; // 剩下的逢人配当什么都行
+    for (const unit of restPlan.units) value += unitValue(unit, ctx);
+    return value;
+  }
+
   // ---------- 给每种出法打分 ----------
 
-  /** 这个出法的底细。hold（守得住的把握）要另外算，见 startAdvise。 */
+  /** 这个出法的底细。hold（守得住的把握）、restQ（剩下的牌好不好走）要另外算，见 startAdvise。 */
   function evaluate(candidate, ctx, deep = false) {
     const ids = new Set(candidate.ids);
     const rest = ctx.hand.filter((c) => !ids.has(c.id));
@@ -343,7 +424,9 @@
     for (const unit of base.units) {
       if (!BOMB_TYPES.includes(unit.type)) continue;
       const inside = unit.cards.filter((c) => ids.has(c.id)).length;
-      if (inside > 0 && inside < unit.cards.length) bombBreak += unit.type === "straightflush" ? 16 : 30;
+      if (inside > 0 && inside < unit.cards.length) {
+        bombBreak += unit.type === "straightflush" ? ctx.cfg.sfBreak || 16 : ctx.cfg.bombBreak || 30;
+      }
     }
     return {
       action: "play",
@@ -358,7 +441,34 @@
       sure: false,
       wilds: candidate.wildsUsed.length,
       chain: false,
+      // 剩下的牌好不好走要一手一手地算，只给筛出来的少数几个出法算（见 startAdvise 第二步）
+      restQ: finish || !deep ? 0 : restQuality(restPlan, ctx),
     };
+  }
+
+  /**
+   * 这颗炸弹现在出不出得值。炸弹换来的只是出牌权：炸完以后剩下的牌一手出不完、又没有对手快走完，
+   * 炸了也只是把出牌权换来一下，谁也拦不住。这样的炸弹不进候选，留到关键时候。
+   *   - 炸完一手就能出完、剩下的全是炸弹或者都守得住：出了就能走，随时可以炸；
+   *   - 压对手：对手快走完了（最少的不到 4 张）才炸；
+   *   - 压搭档：只有快走完的对手接得上搭档这手牌时才炸；
+   *   - 领出：手里只剩炸弹和散牌时，先出散牌。
+   */
+  function bombWasted(ev, ctx) {
+    const play = ev.play;
+    if (!play.bomb || !ctx.cfg.bombSense) return false;
+    if (ev.finish || ev.restPlan.hands <= 1) return false;
+    const rest = ev.restPlan.units;
+    if (rest.length && rest.every((u) => unitIsBomb(u, ctx.level))) return false;
+    if (rest.length && rest.every((u) => unitSure(u, ctx))) return false;
+    if (ctx.leading) return true;
+    if (ctx.partnerLeading) return !(ctx.oppMin <= 3 && ctx.partnerHold < 1);
+    return ctx.oppMin > 3;
+  }
+
+  /** 炸完再出一手就出完了：这和一手出完差不多，搭档牌多的时候才这么干（搭档快走完时先给他递牌）。 */
+  function exitsWithBomb(ev, ctx) {
+    return ev.play.bomb && !ev.finish && ev.restPlan.hands <= 1 && ctx.partnerCount > 2;
   }
 
   function bombCost(play, ctx, mode, ev) {
@@ -377,7 +487,7 @@
 
   /** 出这手牌要花掉的本钱：拆散的组合、逢人配、炸弹。 */
   function costOf(ev, ctx, mode) {
-    let cost = ev.delta * 14 + ev.bombBreak;
+    let cost = ev.delta * (ctx.cfg.deltaCost != null ? ctx.cfg.deltaCost : 14) + ev.bombBreak;
     // 三带二的对子不参与比大小，优先带最小的对子，别把王或大牌当对子垫出去
     if (ev.play.type === "fullhouse" && ev.play.pairRank) cost += ev.play.pairRank * 2;
     if (ev.wilds) {
@@ -390,11 +500,23 @@
     return cost + bombCost(ev.play, ctx, mode, ev);
   }
 
+  /**
+   * 领出这一手，手里剩下的牌比原来差了多少（0 ~ 负数）：大牌、炸弹出掉比小牌出掉亏得多，
+   * 所以先出小的、把大的留在手里（出小留大）。只在领出时用：领出必须出牌，这一项只在几种出法之间比。
+   * 压牌时不能加这一项——加了“不出”就永远比“出牌”便宜，电脑会一手都不压（试过，胜率掉到 7%）。
+   */
+  function restBonus(ev, ctx) {
+    if (!ctx.cfg.restWeight) return 0;
+    if (ctx.handQ == null) ctx.handQ = restQuality(ctx.basePlan, ctx);
+    return ctx.cfg.restWeight * (ev.restQ - ctx.handQ);
+  }
+
   /** 我领出。 */
   function scoreLead(ev, ctx) {
     const play = ev.play;
     if (ev.finish) return 1000;
-    let score = play.cards.length * 2.4 + 10 * ev.hold - costOf(ev, ctx, "lead");
+    if (exitsWithBomb(ev, ctx)) return ev.sure ? 600 : 450;
+    let score = play.cards.length * 2.4 + 10 * ev.hold + restBonus(ev, ctx) - costOf(ev, ctx, "lead");
     if (COMBO_TYPES.includes(play.type)) score += 3;
     // 肯定守得住的大牌留到最后收尾
     if (ev.sure && !play.bomb && ctx.basePlan.hands > 1) score -= 5;
@@ -416,17 +538,19 @@
   function scoreFollow(ev, ctx) {
     const play = ev.play;
     if (ev.finish) return 1000;
+    if (exitsWithBomb(ev, ctx)) return ev.sure ? 600 : 450;
     // 平时用小牌压就够；对手快走完时，压上去的牌还得守得住。
     // 炸弹谁也压不住，可这不代表炸完以后剩下的牌守得住：炸弹本身不算“守得住”的加分。
     const hold = play.bomb ? 0 : ev.hold;
-    let score = 10 + play.cards.length * 1.2 + 4 * hold - costOf(ev, ctx, "follow");
+    const holdWeight = ctx.cfg.followHoldW != null ? ctx.cfg.followHoldW : 4;
+    let score = 10 + play.cards.length * 1.2 + holdWeight * hold - costOf(ev, ctx, "follow");
     if (!play.bomb) score -= play.key * 0.5;
     if (ctx.oppMin <= 3) score += 14 + 9 * hold;
     return score;
   }
 
   function passScore(evals, ctx) {
-    let score = 3;
+    let score = ctx.cfg.passBase != null ? ctx.cfg.passBase : 3;
     if (!evals.some((ev) => !ev.play.bomb)) score += 20; // 只有炸弹压得住
     if (ctx.oppMin <= 3) score -= 24; // 对手快走完了，不拦不行
     if (ctx.lastPlay.cards.length >= 5 && ctx.lastPlayerCount <= 4) score -= 6; // 他一把出掉一大把
@@ -437,6 +561,7 @@
   /** 搭档的牌在桌面上，我要不要接手。 */
   function scoreOverPartner(ev, ctx) {
     if (ev.finish) return 1000;
+    if (exitsWithBomb(ev, ctx)) return ev.sure ? 600 : 450;
     let score = 10 + ev.play.cards.length * 1.2 + 9 * ev.hold - costOf(ev, ctx, "partner");
     if (ev.delta > 0 || ev.wilds) score -= 10;
     if (ctx.oppMin <= 3 && ctx.partnerHold < 1) score += 18;
@@ -444,7 +569,7 @@
   }
 
   function partnerPassScore(ctx) {
-    let score = 24 + 40 * ctx.partnerHold;
+    let score = (ctx.cfg.partnerPassBase != null ? ctx.cfg.partnerPassBase : 24) + 40 * ctx.partnerHold;
     if (ctx.partnerCount <= 3) score += 10; // 让搭档先走
     if (ctx.oppMin <= 3 && ctx.partnerHold < 1) score -= 20; // 搭档的牌挡不住快走完的对手
     return score;
@@ -695,6 +820,7 @@
     const ev = option;
     const label = E.typeLabel(ev.play);
     if (ev.finish) return "这一手可以直接出完";
+    if (exitsWithBomb(ev, ctx)) return "炸完再出一手就出完了";
     if (ev.chain) {
       return ctx.leading
         ? `出完这手，剩下的 ${ev.restPlan.hands} 手都没人压得住`
@@ -755,7 +881,7 @@
       return "这是搭档出的牌，一般不压";
     }
     if (ctx.onlyBombs) return "只有炸弹压得住，先留着关键时刻用";
-    if (ctx.oppMin > 5 && best && best.delta > 0) return `压它要拆开手里的${brokenName(best, ctx)}，不划算`;
+    if (ctx.oppMin > 5 && best && (best.delta > 0 || best.bombBreak > 0)) return `压它要拆开手里的${brokenName(best, ctx)}，不划算`;
     if (option.simulated) return "算过对手各种可能的牌，先不压赢面更大";
     if (ctx.partnerYetToAct && best && !best.play.bomb) return "搭档在我后面，先让他压，他不管我再出手";
     if (best && !best.play.bomb && best.hold < 0.5) return "压上去也守不住，先留着牌";
@@ -799,6 +925,8 @@
       return job;
     }
     const ctx = buildContext(game, seat);
+    ctx.cfg = cfg;
+    ctx.holdFix = cfg.holdFix !== false;
     const key = `${game.handNumber}:${game.actionSeq}:${seat}`;
     const candidates = AI.generateCandidates(ctx.hand, ctx.level, ctx.lastPlay);
     if (ctx.canPass && candidates.length === 0) {
@@ -815,13 +943,31 @@
         : (ev) => scoreFollow(ev, ctx);
 
     // 第一步：先按“一半把握”粗略打分。这一步用普通拆法：算上逢人配补牌的那种慢，
-    // 等筛出少数几个候选再算。
-    const rough = candidates.map((c) => {
+    // 等筛出少数几个候选再算。出得不值的炸弹（见 bombWasted）在这一步就筛掉。
+    let rough = [];
+    for (const c of candidates) {
       const ev = evaluate(c, ctx, false);
+      if (bombWasted(ev, ctx)) continue;
       ev.c = c;
       ev.score = rank(ev);
-      return ev;
-    });
+      rough.push(ev);
+    }
+    // 压牌时只有炸弹压得住、炸弹又不该出：留着，过。领出时不能过，筛掉的就放回来。
+    if (!rough.length && !ctx.leading) {
+      ctx.onlyBombs = candidates.length > 0 && candidates.every((c) => c.play.bomb);
+      ctx.noCandidates = candidates.length === 0;
+      job.done = true;
+      job.result = finishOptions([{ action: "pass", cards: [], play: null, score: 0, simulated: false }], ctx, key, false);
+      return job;
+    }
+    if (!rough.length) {
+      rough = candidates.map((c) => {
+        const ev = evaluate(c, ctx, false);
+        ev.c = c;
+        ev.score = rank(ev);
+        return ev;
+      });
+    }
     rough.sort((a, b) => b.score - a.score);
 
     // 第二步：只给排在前面、有机会当选的出法细算（准确的拆法 + 守不守得住）
@@ -844,7 +990,7 @@
     ctx.noCandidates = !ctx.leading && candidates.length === 0;
     ctx.onlyBombs = !ctx.leading && candidates.length > 0 && candidates.every((c) => c.play.bomb);
     // 最省事的压法，用来说明“不压”的理由
-    ctx.bestFollow = options.length && options[0].action === "play" ? options[0] : null;
+    ctx.bestFollow = options.find((o) => o.action === "play") || null;
     let pass = null;
     if (!ctx.leading) {
       pass = {
@@ -913,13 +1059,16 @@
       });
       index++;
       if (index >= worlds.length || outOfTime()) {
+        // 分牌种数少时模拟出来的赢面抖得厉害（16 种分牌，同一种局面换个种子能差出十几个点），
+        // 按种数打折：种数越少越偏向原来的静态分，省得噪声把懂牌理的排序推翻。
+        const trust = cfg.shrink > 0 ? index / (index + cfg.shrink) : 1;
         pool.forEach((option) => {
           option.simulated = true;
-          option.win = sums.get(option) / worlds.length;
-          option.score = option.win * 1000 + option.score;
+          option.win = sums.get(option) / index;
+          option.score = option.win * 1000 * trust + option.score;
         });
         job.done = true;
-        job.result = finishOptions(options, ctx, key, true);
+        job.result = { ...finishOptions(options, ctx, key, true), worlds: index, trust };
       }
     };
     return job;

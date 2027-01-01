@@ -354,4 +354,104 @@ for (const difficulty of ["easy", "standard", "challenge"]) {
   game.players[0].hand = cards("S11_0", "BJ_0");
   assert.deepEqual(game.eligibleReturnCards(0).map((c) => c.id).sort(), ["BJ_0", "S11_0"]);
 }
+
+// ---------- 电脑第六轮：守不守得住要数对、出小留大、炸弹出得值才出 ----------
+{
+  // 四家的手牌都摆好，其余的牌当作已经打出去；lead 是桌面上那一手（已经从手里拿走）
+  function table(level, hands, { turn = 0, lead = null } = {}) {
+    const game = new E.Game();
+    game.startMatch();
+    game.level = level;
+    hands.forEach((hand, seat) => {
+      game.players[seat].hand = hand;
+    });
+    game.playedCards = E.makeDeck().filter((c) => !hands.flat().some((x) => x.id === c.id));
+    game.trick.lastPlay = lead ? E.parsePlay(lead.cards, level) : null;
+    game.trick.lastPlayer = lead ? lead.seat : null;
+    game.trick.passesBy = new Set(lead ? lead.passed : []);
+    game.turn = turn;
+    return game;
+  }
+  // 把 mine 以外的牌按顺序分给另外三家，各家 nth 张，其余当作已经打出去
+  function dealOut(game, mine, counts, ...extraUsed) {
+    const rest = E.makeDeck().filter((c) => !mine.some((x) => x.id === c.id) && !extraUsed.flat().some((x) => x.id === c.id));
+    let at = 0;
+    [1, 2, 3].forEach((seat, i) => {
+      game.players[seat].hand = rest.slice(at, at + counts[i]);
+      at += counts[i];
+    });
+    game.playedCards = rest.slice(at).concat(extraUsed.flat());
+  }
+
+  // 守不守得住：以前数同花顺的威胁只看点数不看花色，一张 A 都算成“对手有上千种同花顺压我”，
+  // 中局所有牌的把握全是 0。现在 A 守得住的机会比 K 大、比小单张大，长组合比单张容易守住。
+  const mine = cards("S6_0", "S7_0", "H7_0", "S8_0", "H8_0", "S9_0", "H2_0", "S3_0", "H4_0", "C5_0", "SJ_0", "H12_0");
+  const mid = table(2, [mine, [], [], []]);
+  dealOut(mid, mine, [12, 12, 12]);
+  const ctx = HINT.buildContext(mid, 0);
+  const hold = (...ids) => HINT.holdFor(E.parsePlay(cards(...ids), 2), ctx);
+  assert.ok(hold("H14_0") > hold("S13_0"), `A ${hold("H14_0")} K ${hold("S13_0")}`);
+  assert.ok(hold("S13_0") >= hold("S9_0") && hold("S9_0") >= hold("S3_0"));
+  assert.ok(hold("S3_0", "S4_0", "S5_0", "S6_0", "S7_0") > hold("H14_0"));
+  const threats = ctx.beats.get(`single|${E.rankPower(14, 2)}|1`).bombs;
+  assert.ok(threats > 0 && threats < 50, `能压住 A 的炸弹数了 ${threats} 种`);
+
+  // 出小留大：6 77 88 9 + 逢人配（打 2）。两个三连对手数、张数一样，出 667788 把 9 留到最后，
+  // 因为出完三连对还要领最后一张单牌，9 比 6 容易走。以前两种出法打分打平，靠先后顺序碰巧选对。
+  const run = cards("S6_0", "S7_0", "H7_0", "S8_0", "H8_0", "S9_0", "H2_0");
+  const keepNine = table(2, [run, [], [], []]);
+  dealOut(keepNine, run, [8, 8, 8]);
+  const advice = HINT.advise(keepNine, 0, { simulate: false });
+  assert.equal(advice.options[0].play.type, "pairseq");
+  assert.equal(advice.options[0].play.key, 8, "逢人配当 6，留 9");
+  assert.ok(!advice.options[0].cards.includes("S9_0"));
+  assert.ok(advice.options[0].score > advice.options[1].score, "不能是平局");
+
+  // 真实牌局（存档第 5 局 #391）：四家还剩 16 / 16 / 8 / 12 张，谁都没危险，西家用 3333 炸了北家的三张。
+  // 北家拿 JJJJ 去压，接着西家再用 55555 压回来，北家的炸弹白扔。旧打法（挑战档）就这么干过。
+  const bombsFly = table(
+    9,
+    [
+      cards("BJ_0", "SJ_0", "S9_1", "S13_0", "S12_0", "C12_0", "C12_1", "D12_0", "C11_0", "H8_0", "S4_0", "H4_1", "S2_1", "C2_0", "C2_1", "D2_1"),
+      cards("C14_0", "C14_1", "D13_0", "H12_0", "D12_1", "D8_1", "H7_1", "C7_0", "C7_1", "S6_1", "H6_1", "C6_0", "D6_1", "S5_0", "D5_1", "D3_1"),
+      cards("S11_0", "H11_1", "C11_1", "D11_1", "BJ_1", "SJ_1", "D13_1", "H3_1"),
+      cards("H5_0", "H5_1", "C5_0", "C5_1", "D5_0", "H10_1", "D10_1", "S14_1", "H14_0", "D8_0", "C6_1", "D4_1"),
+    ],
+    { turn: 2, lead: { seat: 3, cards: cards("S3_0", "S3_1", "C3_0", "C3_1"), passed: [0, 1] } }
+  );
+  for (const level of ["standard", "challenge"]) {
+    assert.equal(AI.chooseTurn(bombsFly, 2, level).action, "pass", `${level}：没人快走完，不拿炸弹换出牌权`);
+  }
+
+  // 炸完再出一手就能出完：这和一手出完差不多，该炸就炸（对手还多也一样）。
+  const bombAndOne = cards("S3_0", "H3_0", "C3_0", "D3_0", "S9_0");
+  const exit = table(2, [bombAndOne, [], [], []], { turn: 0, lead: { seat: 3, cards: cards("S5_0") } });
+  dealOut(exit, bombAndOne, [10, 10, 9], cards("S5_0"));
+  for (const level of ["standard", "challenge"]) {
+    const decision = AI.chooseTurn(exit, 0, level);
+    assert.equal(decision.action, "play");
+    assert.ok(decision.play.bomb, `${level}：炸完剩一张，炸了就能走`);
+  }
+
+  // 搭档领一张 7（搭档和对手都还有十来张），我手里炸弹加三张散牌：不压搭档，更不拿炸弹压搭档。
+  const bombJunk = cards("S3_0", "H3_0", "C3_0", "D3_0", "S5_0", "H8_0", "S11_0");
+  const overPartner = table(2, [bombJunk, [], [], []], {
+    turn: 0,
+    lead: { seat: 2, cards: cards("S7_0"), passed: [3] },
+  });
+  dealOut(overPartner, bombJunk, [10, 10, 10], cards("S7_0"));
+  for (const level of ["standard", "challenge"]) {
+    const decision = AI.chooseTurn(overPartner, 0, level);
+    assert.ok(!(decision.action === "play" && decision.play.bomb), `${level}：不拿炸弹压搭档`);
+  }
+
+  // 领出：手里一个炸弹加散牌，对手都还有十来张：先出散牌，不领炸弹。
+  const leadJunk = table(2, [bombJunk, [], [], []]);
+  dealOut(leadJunk, bombJunk, [10, 10, 10]);
+  for (const level of ["standard", "challenge"]) {
+    const decision = AI.chooseTurn(leadJunk, 0, level);
+    assert.ok(!(decision.action === "play" && decision.play.bomb), `${level}：不领炸弹`);
+  }
+}
+
 console.log("掼蛋近期回归：全部通过");
